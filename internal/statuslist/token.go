@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"compress/zlib"
 	"crypto"
-	"crypto/ecdsa"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -13,6 +12,8 @@ import (
 
 	"github.com/go-jose/go-jose/v4"
 	"github.com/golang-jwt/jwt/v5"
+
+	"github.com/sirosfoundation/siros-status-service/internal/keyalg"
 )
 
 // compressLst DEFLATE/zlib-compresses a packed bitmap
@@ -126,10 +127,15 @@ type TokenParams struct {
 }
 
 // JWKFromPublicKey renders pub as a bare JWK map — kty/crv/x/y only, no
-// kid/alg/use. BuildToken adds the kid (from TokenParams.KeyID) to its
-// copy of the embedded JWK so it matches the JWS header kid, as
-// verifiers such as the OIDF conformance suite require.
-func JWKFromPublicKey(pub *ecdsa.PublicKey) (map[string]any, error) {
+// kid/alg/use. pub must be a key this service signs with
+// (keyalg.ForSigningKey). BuildToken adds the kid (from
+// TokenParams.KeyID) to its copy of the embedded JWK so it matches the
+// JWS header kid, as verifiers such as the OIDF conformance suite
+// require.
+func JWKFromPublicKey(pub crypto.PublicKey) (map[string]any, error) {
+	if _, err := keyalg.ForSigningKey(pub); err != nil {
+		return nil, fmt.Errorf("statuslist: jwk: %w", err)
+	}
 	raw, err := (&jose.JSONWebKey{Key: pub}).MarshalJSON()
 	if err != nil {
 		return nil, fmt.Errorf("statuslist: marshal jwk: %w", err)
@@ -142,8 +148,13 @@ func JWKFromPublicKey(pub *ecdsa.PublicKey) (map[string]any, error) {
 }
 
 // BuildToken signs a Status List Token (JWT form, `typ: statuslist+jwt`
-// per §5.1) over the given bitmap.
+// per §5.1) over the given bitmap, with the algorithm key calls for
+// (ES256, ES384 or ES512). A key of any other type or curve is refused.
 func BuildToken(key crypto.Signer, p TokenParams) (string, error) {
+	method, err := methodForKey(key)
+	if err != nil {
+		return "", err
+	}
 	lst, err := EncodeLst(p.Bitmap.Bytes())
 	if err != nil {
 		return "", err
@@ -161,13 +172,9 @@ func BuildToken(key crypto.Signer, p TokenParams) (string, error) {
 		},
 	}
 
-	// es256CryptoSignerMethod, not jwt.SigningMethodES256: this signs
-	// through crypto.Signer (see signer.go's doc comment), which both an
-	// in-memory *ecdsa.PrivateKey and a PKCS#11-backed signer (§26)
-	// implement identically — jwt.SigningMethodES256 only accepts a
-	// concrete *ecdsa.PrivateKey. The wire format is unchanged either
-	// way, so verification (ParseToken, any real verifier) is unaffected.
-	tok := jwt.NewWithClaims(es256CryptoSignerMethod{}, claims)
+	// cryptoSignerMethod signs through crypto.Signer (see signer.go), so
+	// an in-memory key and a PKCS#11-backed one (§26) work the same way.
+	tok := jwt.NewWithClaims(method, claims)
 	tok.Header["typ"] = "statuslist+jwt"
 	if p.KeyID != "" {
 		tok.Header["kid"] = p.KeyID
@@ -199,16 +206,19 @@ func BuildToken(key crypto.Signer, p TokenParams) (string, error) {
 }
 
 // ParseToken verifies and decodes a Status List Token against the given
-// public key. It exists for round-trip testing; production verifiers
-// are a separate concern from this issuer-side service.
-func ParseToken(token string, key *ecdsa.PublicKey) (*Claims, error) {
+// public key. The token's alg must be the one key calls for (ES256 for
+// P-256, ES384 for P-384, ES512 for P-521). It exists for round-trip
+// testing; production verifiers are a separate concern from this
+// issuer-side service.
+func ParseToken(token string, key crypto.PublicKey) (*Claims, error) {
+	alg, err := keyalg.ForSigningKey(key)
+	if err != nil {
+		return nil, fmt.Errorf("statuslist: verification key: %w", err)
+	}
 	claims := &Claims{}
-	parsed, err := jwt.ParseWithClaims(token, claims, func(t *jwt.Token) (any, error) {
-		if _, ok := t.Method.(*jwt.SigningMethodECDSA); !ok {
-			return nil, fmt.Errorf("statuslist: unexpected signing method %v", t.Header["alg"])
-		}
+	parsed, err := jwt.ParseWithClaims(token, claims, func(*jwt.Token) (any, error) {
 		return key, nil
-	})
+	}, jwt.WithValidMethods([]string{alg.JOSE}))
 	if err != nil {
 		return nil, err
 	}

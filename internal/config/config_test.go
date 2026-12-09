@@ -2,8 +2,10 @@ package config
 
 import (
 	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/rsa"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/base64"
@@ -211,4 +213,87 @@ func mustBase64Decode(t *testing.T, s string) []byte {
 		t.Fatalf("base64 decode: %v", err)
 	}
 	return b
+}
+
+func keyPEM(t *testing.T, key any, pkcs8 bool) string {
+	t.Helper()
+	if !pkcs8 {
+		der, err := x509.MarshalECPrivateKey(key.(*ecdsa.PrivateKey))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: der}))
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
+}
+
+// SEC1 and PKCS#8 both load, for every curve the service signs with.
+func TestRequireSigningKeyEnv_SEC1AndPKCS8(t *testing.T) {
+	for _, curve := range []elliptic.Curve{elliptic.P256(), elliptic.P384(), elliptic.P521()} {
+		key, err := ecdsa.GenerateKey(curve, rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, pkcs8 := range []bool{false, true} {
+			t.Setenv("TEST_KEY_PEM", keyPEM(t, key, pkcs8))
+			got, err := requireSigningKeyEnv("TEST_KEY_PEM")
+			if err != nil {
+				t.Fatalf("%s pkcs8=%v: %v", curve.Params().Name, pkcs8, err)
+			}
+			if !key.PublicKey.Equal(got.Public()) {
+				t.Fatalf("%s pkcs8=%v: loaded a different key", curve.Params().Name, pkcs8)
+			}
+		}
+	}
+}
+
+// `openssl ecparam -genkey` without -noout puts an EC PARAMETERS block
+// first.
+func TestRequireSigningKeyEnv_SkipsECParameters(t *testing.T) {
+	params := string(pem.EncodeToMemory(&pem.Block{Type: "EC PARAMETERS", Bytes: []byte{0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07}}))
+	t.Setenv("TEST_KEY_PEM", params+testECKeyPEM(t))
+	if _, err := requireSigningKeyEnv("TEST_KEY_PEM"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Keys whose algorithm the service does not sign with are refused.
+func TestRequireSigningKeyEnv_RefusesUnsupportedKeys(t *testing.T) {
+	p224, err := ecdsa.GenerateKey(elliptic.P224(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rsaKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, edKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p256, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p256DER, err := x509.MarshalECPrivateKey(p256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, pemStr := range map[string]string{
+		"P-224 SEC1":       keyPEM(t, p224, false),
+		"P-224 PKCS#8":     keyPEM(t, p224, true),
+		"RSA PKCS#8":       keyPEM(t, rsaKey, true),
+		"Ed25519 PKCS#8":   keyPEM(t, edKey, true),
+		"wrong block type": string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: p256DER})),
+		"not PEM":          "garbage",
+	} {
+		t.Setenv("TEST_KEY_PEM", pemStr)
+		if _, err := requireSigningKeyEnv("TEST_KEY_PEM"); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
 }

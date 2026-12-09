@@ -2,12 +2,16 @@ package accesstoken
 
 import (
 	"context"
+	"crypto"
 	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -30,6 +34,15 @@ func testKey(t *testing.T) *ecdsa.PrivateKey {
 	return key
 }
 
+func testKeyManager(t *testing.T, key crypto.Signer) *KeyManager {
+	t.Helper()
+	km, err := NewKeyManager(key, "as-key-1")
+	if err != nil {
+		t.Fatalf("NewKeyManager: %v", err)
+	}
+	return km
+}
+
 func testValidator(t *testing.T, km *KeyManager, issuer string, audiences ...string) *validator.Validator {
 	t.Helper()
 	jwksSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -48,7 +61,7 @@ func testValidator(t *testing.T, km *KeyManager, issuer string, audiences ...str
 }
 
 func TestIssueAndValidate_RoundTripWithRealGoTokenauth(t *testing.T) {
-	km := NewKeyManager(testKey(t), "as-key-1")
+	km := testKeyManager(t, testKey(t))
 	v := testValidator(t, km, "https://as.example.org", "siros-status-service")
 
 	token, err := km.Issue(IssueParams{
@@ -82,7 +95,7 @@ func TestIssueAndValidate_RoundTripWithRealGoTokenauth(t *testing.T) {
 }
 
 func TestIssue_RejectsInvalidTAC(t *testing.T) {
-	km := NewKeyManager(testKey(t), "as-key-1")
+	km := testKeyManager(t, testKey(t))
 	_, err := km.Issue(IssueParams{
 		Issuer: "https://as.example.org", Audience: "siros-status-service",
 		Subject: "issuer-a", TenantID: "shard-a", TAC: "riwz", TTL: time.Hour, // 'z' is not a valid TAC char
@@ -93,7 +106,7 @@ func TestIssue_RejectsInvalidTAC(t *testing.T) {
 }
 
 func TestValidate_RejectsWrongAudience(t *testing.T) {
-	km := NewKeyManager(testKey(t), "as-key-1")
+	km := testKeyManager(t, testKey(t))
 	v := testValidator(t, km, "https://as.example.org", "siros-status-service")
 
 	token, err := km.Issue(IssueParams{
@@ -109,7 +122,7 @@ func TestValidate_RejectsWrongAudience(t *testing.T) {
 }
 
 func TestValidate_RejectsExpired(t *testing.T) {
-	km := NewKeyManager(testKey(t), "as-key-1")
+	km := testKeyManager(t, testKey(t))
 	v := testValidator(t, km, "https://as.example.org", "siros-status-service")
 
 	token, err := km.Issue(IssueParams{
@@ -121,5 +134,74 @@ func TestValidate_RejectsExpired(t *testing.T) {
 	}
 	if _, err := v.Validate(context.Background(), token); err == nil {
 		t.Fatal("expected an error for an expired token")
+	}
+}
+
+// The AS signs with its key's own algorithm and publishes that alg in
+// the JWKS; go-tokenauth's validator accepts the result for each curve
+// it supports.
+func TestIssueAndValidate_EachSupportedCurve(t *testing.T) {
+	for _, tc := range []struct {
+		curve elliptic.Curve
+		alg   string
+	}{
+		{elliptic.P256(), "ES256"},
+		{elliptic.P384(), "ES384"},
+	} {
+		t.Run(tc.alg, func(t *testing.T) {
+			key, err := ecdsa.GenerateKey(tc.curve, rand.Reader)
+			if err != nil {
+				t.Fatal(err)
+			}
+			km := testKeyManager(t, key)
+			jwks := km.JWKS()
+			if len(jwks.Keys) != 1 || jwks.Keys[0].Algorithm != tc.alg {
+				t.Fatalf("JWKS = %+v, want one key with alg %s", jwks.Keys, tc.alg)
+			}
+			v := testValidator(t, km, "https://as.example.org", "siros-status-service")
+			token, err := km.Issue(IssueParams{
+				Issuer: "https://as.example.org", Audience: "siros-status-service",
+				Subject: "issuer-a", TenantID: "shard-a", TAC: "r", TTL: time.Hour,
+			})
+			if err != nil {
+				t.Fatalf("Issue: %v", err)
+			}
+			parts := strings.SplitN(token, ".", 2)
+			hdr, err := base64.RawURLEncoding.DecodeString(parts[0])
+			if err != nil {
+				t.Fatal(err)
+			}
+			var h struct {
+				Alg string `json:"alg"`
+			}
+			if err := json.Unmarshal(hdr, &h); err != nil || h.Alg != tc.alg {
+				t.Fatalf("token alg = %q (%v), want %s", h.Alg, err, tc.alg)
+			}
+			if _, err := v.Validate(context.Background(), token); err != nil {
+				t.Fatalf("go-tokenauth validator.Validate: %v", err)
+			}
+		})
+	}
+}
+
+// go-tokenauth does not accept ES512, and nothing else is a signing
+// algorithm: such keys are refused up front, never signed as ES256.
+func TestNewKeyManager_RefusesUnsupportedKeys(t *testing.T) {
+	p521, err := ecdsa.GenerateKey(elliptic.P521(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p224, err := ecdsa.GenerateKey(elliptic.P224(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, ed, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, key := range map[string]crypto.Signer{"P-521": p521, "P-224": p224, "Ed25519": ed} {
+		if _, err := NewKeyManager(key, "k"); err == nil {
+			t.Errorf("%s: NewKeyManager accepted the key", name)
+		}
 	}
 }

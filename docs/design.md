@@ -1403,7 +1403,9 @@ what makes one code path serve both:
   concrete `*ecdsa.PrivateKey` internally, so it cannot sign through a
   `pkcs11pool.Signer` (deliberately: the private key never leaves the
   HSM, so there is no `*ecdsa.PrivateKey` to hand it at all). The new
-  `internal/statuslist.es256CryptoSignerMethod` signs generically through
+  `internal/statuslist.es256CryptoSignerMethod` (since generalized to
+  `cryptoSignerMethod`, which signs with the key's own algorithm — ES256,
+  ES384 or ES512 — via `internal/keyalg`) signs generically through
   `crypto.Signer` instead — SHA-256 the signing input, call `Sign`, then
   convert the ASN.1 DER result to JWS's required raw `r‖s` (RFC 7518
   §3.4) via `asn1ToRawECDSA`. The wire format produced is byte-for-byte
@@ -1489,7 +1491,8 @@ and signing pre-image genuinely differ:
   shortest-form integers) so two implementations building the same
   claims produce byte-identical output, matching COSE's own recommended
   encoding discipline.
-- **Signing**: reuses `asn1ToRawECDSA` (signer.go) completely unchanged
+- **Signing**: (`alg` now follows the key via `internal/keyalg`: -7, -35
+  or -36 for P-256, P-384 or P-521.) Originally reused `asn1ToRawECDSA` (signer.go) completely unchanged
   — ES256's ASN.1-DER-to-raw-r‖s conversion is identical in COSE and
   JOSE, confirming the §26 `crypto.Signer` abstraction really was
   wire-format-agnostic, not JWT-specific. Only the pre-image differs:

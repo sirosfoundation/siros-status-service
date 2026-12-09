@@ -87,7 +87,10 @@ func buildGinRoutes(t *testing.T) []gin.RouteInfo {
 	if err != nil {
 		t.Fatalf("generate key: %v", err)
 	}
-	km := accesstoken.NewKeyManager(key, "test")
+	km, err := accesstoken.NewKeyManager(key, "test")
+	if err != nil {
+		t.Fatalf("NewKeyManager: %v", err)
+	}
 
 	asSrv := as.New(&config.ASConfig{}, km, trust.AllowAllEvaluator{}, nil)
 	ingestionSrv := ingestion.New(&config.IngestionConfig{}, nil, nil, nil, nil, nil)

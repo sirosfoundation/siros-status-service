@@ -90,8 +90,9 @@ Shared packages:
 ## Running locally
 
 Needs Postgres, two Redis instances (one per shard, to exercise
-sharding for real — a single shard works too), and three EC (P-256)
-signing keys: one for the AS, one shared by ingestion+verifier for
+sharding for real — a single shard works too), and three ECDSA
+signing keys (P-256 in the examples below; P-384 and P-521 also work,
+SEC1 or PKCS#8 PEM, except that the AS key must be P-256 or P-384): one for the AS, one shared by ingestion+verifier for
 StatusListTokens (they must match — both sides sign/verify the same
 token type), and one for a test issuer.
 

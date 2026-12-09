@@ -42,7 +42,11 @@ func main() {
 		os.Exit(1)
 	}
 
-	km := accesstoken.NewKeyManager(key, "test-key-1")
+	km, err := accesstoken.NewKeyManager(key, "test-key-1")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "gen-fixture:", err)
+		os.Exit(1)
+	}
 
 	now := time.Now()
 	token, err := km.Issue(accesstoken.IssueParams{
