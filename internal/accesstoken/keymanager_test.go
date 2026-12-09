@@ -205,3 +205,13 @@ func TestNewKeyManager_RefusesUnsupportedKeys(t *testing.T) {
 		}
 	}
 }
+
+type wrappedSigner struct{ crypto.Signer }
+
+// A crypto.Signer that is not a concrete *ecdsa.PrivateKey would pass
+// the algorithm check but fail every Issue; it is refused up front.
+func TestNewKeyManager_RefusesWrappedSigner(t *testing.T) {
+	if _, err := NewKeyManager(wrappedSigner{testKey(t)}, "k"); err == nil {
+		t.Fatal("NewKeyManager accepted a wrapped signer")
+	}
+}

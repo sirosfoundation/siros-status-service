@@ -315,7 +315,8 @@ type ASConfig struct {
 	// the JWS `kid` header on minted access tokens. Tokens are signed
 	// with the key's own algorithm: P-256 (ES256) or P-384 (ES384) only,
 	// since go-tokenauth's validator does not accept ES512 — the AS
-	// refuses a P-521 key at startup.
+	// refuses a P-521 key at startup. rust/token-format (the Fastly
+	// Compute sample, §16) verifies ES256 only.
 	SigningKey   crypto.Signer
 	SigningKeyID string
 
