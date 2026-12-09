@@ -11,6 +11,7 @@ import (
 	"encoding/base64"
 	"encoding/pem"
 	"math/big"
+	"strings"
 	"testing"
 	"time"
 )
@@ -294,6 +295,33 @@ func TestRequireSigningKeyEnv_RefusesUnsupportedKeys(t *testing.T) {
 		t.Setenv("TEST_KEY_PEM", pemStr)
 		if _, err := requireSigningKeyEnv("TEST_KEY_PEM"); err == nil {
 			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+func TestLoadAS_ClientAssertionAlgs(t *testing.T) {
+	t.Setenv("AS_SIGNING_KEY_PEM", testECKeyPEM(t))
+
+	c, err := LoadAS()
+	if err != nil {
+		t.Fatalf("LoadAS (default): %v", err)
+	}
+	if got := strings.Join(c.ClientAssertionAlgs, ","); got != "ES256,ES384,ES512" {
+		t.Errorf("default = %q", got)
+	}
+
+	t.Setenv("CLIENT_ASSERTION_ALGS", "ES384, EdDSA")
+	if c, err = LoadAS(); err != nil {
+		t.Fatalf("LoadAS (ES384, EdDSA): %v", err)
+	}
+	if len(c.ClientAssertionAlgs) != 2 {
+		t.Errorf("got %q", c.ClientAssertionAlgs)
+	}
+
+	for _, bad := range []string{"", " ", ",", "ES256,RS256", "HS256"} {
+		t.Setenv("CLIENT_ASSERTION_ALGS", bad)
+		if _, err := LoadAS(); err == nil {
+			t.Errorf("CLIENT_ASSERTION_ALGS=%q accepted", bad)
 		}
 	}
 }

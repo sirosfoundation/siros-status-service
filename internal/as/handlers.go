@@ -43,7 +43,7 @@ func (s *Server) handleToken(c *gin.Context) {
 		return
 	}
 
-	result, err := clientassertion.Verify(assertion, s.cfg.BaseURL+"/token")
+	result, err := clientassertion.Verify(assertion, s.cfg.BaseURL+"/token", s.cfg.ClientAssertionAlgs)
 	if err != nil {
 		metrics.ASTokenIssuanceTotal.WithLabelValues("invalid_client").Inc()
 		c.JSON(401, gin.H{"error": "invalid_client", "error_description": "client assertion did not verify"})

@@ -30,6 +30,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"slices"
 	"strings"
 
 	cryptoutil "github.com/sirosfoundation/go-cryptoutil"
@@ -74,6 +75,30 @@ func ByJOSE(name string) (*Algorithm, error) {
 		}
 	}
 	return nil, fmt.Errorf("keyalg: unsupported algorithm %q", name)
+}
+
+// ParseNames resolves JOSE algorithm names, e.g. from a comma-separated
+// setting split on ",". Surrounding space is ignored and duplicates are
+// dropped. An unknown name, or no names at all, is an error.
+func ParseNames(names []string) ([]*Algorithm, error) {
+	var out []*Algorithm
+	for _, name := range names {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			continue
+		}
+		a, err := ByJOSE(name)
+		if err != nil {
+			return nil, err
+		}
+		if !slices.Contains(out, a) {
+			out = append(out, a)
+		}
+	}
+	if len(out) == 0 {
+		return nil, errors.New("keyalg: no algorithms given")
+	}
+	return out, nil
 }
 
 // Names returns the JOSE names of algs.
