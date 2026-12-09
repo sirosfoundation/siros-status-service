@@ -116,7 +116,7 @@ func TestVerify_ValidX5CAssertion(t *testing.T) {
 	now := time.Now()
 	assertion := buildX5CAssertion(t, key, []string{leaf}, "issuer-a", testAudience, now, now.Add(time.Minute))
 
-	result, err := Verify(assertion, testAudience)
+	result, err := Verify(assertion, testAudience, defaultAlgs)
 	if err != nil {
 		t.Fatalf("Verify: %v", err)
 	}
@@ -143,7 +143,7 @@ func TestVerify_ValidX5CAssertion_FullChainForwarded(t *testing.T) {
 	// chain must be forwarded unchanged, not just the leaf.
 	assertion := buildX5CAssertion(t, key, []string{leaf, intermediate}, "issuer-a", testAudience, now, now.Add(time.Minute))
 
-	result, err := Verify(assertion, testAudience)
+	result, err := Verify(assertion, testAudience, defaultAlgs)
 	if err != nil {
 		t.Fatalf("Verify: %v", err)
 	}
@@ -159,7 +159,7 @@ func TestVerify_RejectsSignatureNotMatchingX5CLeaf(t *testing.T) {
 	now := time.Now()
 	assertion := buildX5CAssertion(t, signingKey, []string{leaf}, "issuer-a", testAudience, now, now.Add(time.Minute))
 
-	if _, err := Verify(assertion, testAudience); err == nil {
+	if _, err := Verify(assertion, testAudience, defaultAlgs); err == nil {
 		t.Fatal("expected an error when the signature doesn't verify against the x5c leaf's key")
 	}
 }
@@ -180,7 +180,7 @@ func TestVerify_RejectsEmptyX5CHeader(t *testing.T) {
 		t.Fatalf("sign: %v", err)
 	}
 
-	if _, err := Verify(assertion, testAudience); err == nil {
+	if _, err := Verify(assertion, testAudience, defaultAlgs); err == nil {
 		t.Fatal("expected an error for an empty x5c array")
 	}
 }
@@ -203,7 +203,7 @@ func TestVerify_RejectsBothJWKAndX5CHeaders(t *testing.T) {
 		t.Fatalf("sign: %v", err)
 	}
 
-	if _, err := Verify(assertion, testAudience); err == nil {
+	if _, err := Verify(assertion, testAudience, defaultAlgs); err == nil {
 		t.Fatal("expected an error when both jwk and x5c headers are present")
 	}
 }
@@ -213,7 +213,7 @@ func TestVerify_ValidAssertion(t *testing.T) {
 	now := time.Now()
 	assertion := buildAssertion(t, key, "issuer-a", testAudience, now, now.Add(time.Minute))
 
-	result, err := Verify(assertion, testAudience)
+	result, err := Verify(assertion, testAudience, defaultAlgs)
 	if err != nil {
 		t.Fatalf("Verify: %v", err)
 	}
@@ -230,7 +230,7 @@ func TestVerify_RejectsWrongAudience(t *testing.T) {
 	now := time.Now()
 	assertion := buildAssertion(t, key, "issuer-a", "https://someone-else.example.org/token", now, now.Add(time.Minute))
 
-	if _, err := Verify(assertion, testAudience); err == nil {
+	if _, err := Verify(assertion, testAudience, defaultAlgs); err == nil {
 		t.Fatal("expected an error for an assertion addressed to a different audience")
 	}
 }
@@ -240,7 +240,7 @@ func TestVerify_RejectsExpired(t *testing.T) {
 	now := time.Now()
 	assertion := buildAssertion(t, key, "issuer-a", testAudience, now.Add(-time.Hour), now.Add(-time.Minute))
 
-	if _, err := Verify(assertion, testAudience); err == nil {
+	if _, err := Verify(assertion, testAudience, defaultAlgs); err == nil {
 		t.Fatal("expected an error for an expired assertion")
 	}
 }
@@ -261,7 +261,7 @@ func TestVerify_RejectsIssuerSubjectMismatch(t *testing.T) {
 		t.Fatalf("sign: %v", err)
 	}
 
-	if _, err := Verify(assertion, testAudience); err == nil {
+	if _, err := Verify(assertion, testAudience, defaultAlgs); err == nil {
 		t.Fatal("expected an error when iss != sub")
 	}
 }
@@ -274,7 +274,7 @@ func TestVerify_RejectsOverlyLongLifetime(t *testing.T) {
 	// independent of the AS's own leeway.
 	assertion := buildAssertion(t, key, "issuer-a", testAudience, now, now.Add(time.Hour))
 
-	if _, err := Verify(assertion, testAudience); err == nil {
+	if _, err := Verify(assertion, testAudience, defaultAlgs); err == nil {
 		t.Fatal("expected an error for an assertion whose own lifetime exceeds the cap")
 	}
 }
@@ -295,7 +295,7 @@ func TestVerify_RejectsMissingJWKHeader(t *testing.T) {
 		t.Fatalf("sign: %v", err)
 	}
 
-	if _, err := Verify(assertion, testAudience); err == nil {
+	if _, err := Verify(assertion, testAudience, defaultAlgs); err == nil {
 		t.Fatal("expected an error for an assertion with no embedded jwk header")
 	}
 }
@@ -318,7 +318,7 @@ func TestVerify_RejectsSignatureNotMatchingEmbeddedKey(t *testing.T) {
 		t.Fatalf("sign: %v", err)
 	}
 
-	if _, err := Verify(assertion, testAudience); err == nil {
+	if _, err := Verify(assertion, testAudience, defaultAlgs); err == nil {
 		t.Fatal("expected an error when the signature doesn't verify against the embedded key")
 	}
 }

@@ -330,6 +330,12 @@ type ASConfig struct {
 	// assigned into on first token issuance (§15.5).
 	Shards []string
 
+	// ClientAssertionAlgs is the JOSE `alg` allowlist for client
+	// assertions at the token endpoint (comma-separated). Supported:
+	// ES256, ES384, ES512, EdDSA (Ed25519). The embedded jwk or x5c leaf
+	// key must match the alg, including the curve.
+	ClientAssertionAlgs []string
+
 	// TrustPDPURL selects the trust source (decided 2026-09-24): if set,
 	// evaluations go to a real go-trust PDP over AuthZEN, and a PDP
 	// error/unreachability fails closed (no token issued). If unset, the
@@ -362,6 +368,12 @@ func LoadAS() (*ASConfig, error) {
 
 	shards := getEnv("SHARDS", "default")
 	c.Shards = strings.Split(shards, ",")
+
+	assertionAlgs := getEnv("CLIENT_ASSERTION_ALGS", "ES256,ES384,ES512")
+	c.ClientAssertionAlgs = strings.Split(assertionAlgs, ",")
+	if _, err := keyalg.ParseNames(c.ClientAssertionAlgs); err != nil {
+		return nil, fmt.Errorf("config: CLIENT_ASSERTION_ALGS: %w", err)
+	}
 	return c, nil
 }
 

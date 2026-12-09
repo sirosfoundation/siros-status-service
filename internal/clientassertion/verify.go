@@ -15,16 +15,20 @@
 package clientassertion
 
 import (
-	"crypto/ecdsa"
+	"crypto"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/go-jose/go-jose/v4"
 	"github.com/golang-jwt/jwt/v5"
+
+	"github.com/sirosfoundation/siros-status-service/internal/keyalg"
 )
 
 // maxLifetime bounds how long an assertion's own exp-iat window may be,
@@ -54,21 +58,45 @@ type Result struct {
 // minted for a different AS from being replayed here), and a bounded
 // exp/iat window. It does not consult any trust decision — that's the
 // caller's job.
-func Verify(assertion, expectedAudience string) (*Result, error) {
+//
+// allowedAlgs is the JOSE algorithm allowlist (e.g. config's
+// CLIENT_ASSERTION_ALGS). The header `alg` must be on it, and the
+// embedded key must be a key for that alg: the right key type and, for
+// ECDSA, the right curve (golang-jwt itself checks only the signature
+// length). Anything else is refused.
+func Verify(assertion, expectedAudience string, allowedAlgs []string) (*Result, error) {
+	allowed, err := keyalg.ParseNames(allowedAlgs)
+	if err != nil {
+		return nil, fmt.Errorf("clientassertion: algorithm allowlist: %w", err)
+	}
+
 	var unverified jwt.RegisteredClaims
 	unverifiedToken, _, err := jwt.NewParser().ParseUnverified(assertion, &unverified)
 	if err != nil {
 		return nil, fmt.Errorf("clientassertion: parse: %w", err)
 	}
 
+	headerAlg, _ := unverifiedToken.Header["alg"].(string)
+	alg, err := keyalg.ByJOSE(headerAlg)
+	if err != nil || !slices.Contains(allowed, alg) {
+		return nil, fmt.Errorf("clientassertion: alg %q is not allowed; allowed: %s", headerAlg, strings.Join(keyalg.Names(allowed), ", "))
+	}
+
 	pubKey, jwkMap, x5c, err := resolveProofOfPossession(unverifiedToken.Header)
 	if err != nil {
 		return nil, err
 	}
+	if err := alg.CheckKey(pubKey); err != nil {
+		return nil, fmt.Errorf("clientassertion: embedded key does not match alg: %w", err)
+	}
+	// RFC 7517 §4.4: a jwk that names its algorithm is for that one only.
+	if jwkAlg, present := jwkMap["alg"]; present && jwkAlg != alg.JOSE {
+		return nil, fmt.Errorf("clientassertion: embedded jwk alg %v does not match header alg %s", jwkAlg, alg.JOSE)
+	}
 
 	verified, err := jwt.ParseWithClaims(assertion, &jwt.RegisteredClaims{},
 		func(*jwt.Token) (any, error) { return pubKey, nil },
-		jwt.WithValidMethods([]string{"ES256"}),
+		jwt.WithValidMethods([]string{alg.JOSE}),
 		jwt.WithAudience(expectedAudience),
 		jwt.WithExpirationRequired(),
 	)
@@ -95,10 +123,9 @@ func Verify(assertion, expectedAudience string) (*Result, error) {
 // resolveProofOfPossession extracts the public key to verify the
 // assertion's signature against, from whichever proof-of-possession
 // header is present — preferring neither over the other, an assertion
-// must carry exactly one. Only EC (P-256) keys are supported either way,
-// matching the only algorithm this service's AS itself ever issues
-// tokens with (ES256).
-func resolveProofOfPossession(header map[string]any) (pubKey *ecdsa.PublicKey, jwkMap map[string]any, x5c []string, err error) {
+// must carry exactly one. The key's type is taken from the jwk or the
+// leaf certificate; Verify then checks it against the header alg.
+func resolveProofOfPossession(header map[string]any) (pubKey crypto.PublicKey, jwkMap map[string]any, x5c []string, err error) {
 	_, hasJWK := header["jwk"]
 	_, hasX5C := header["x5c"]
 	switch {
@@ -114,7 +141,7 @@ func resolveProofOfPossession(header map[string]any) (pubKey *ecdsa.PublicKey, j
 	return pubKey, jwkMap, x5c, err
 }
 
-func resolveJWK(raw any) (*ecdsa.PublicKey, map[string]any, error) {
+func resolveJWK(raw any) (crypto.PublicKey, map[string]any, error) {
 	jwkMap, ok := raw.(map[string]any)
 	if !ok {
 		return nil, nil, errors.New("clientassertion: jwk header is not a JSON object")
@@ -127,11 +154,10 @@ func resolveJWK(raw any) (*ecdsa.PublicKey, map[string]any, error) {
 	if err := jwk.UnmarshalJSON(jwkBytes); err != nil {
 		return nil, nil, fmt.Errorf("clientassertion: decode embedded jwk: %w", err)
 	}
-	pubKey, ok := jwk.Key.(*ecdsa.PublicKey)
-	if !ok {
-		return nil, nil, errors.New("clientassertion: only EC public keys are supported")
+	if !jwk.IsPublic() {
+		return nil, nil, errors.New("clientassertion: embedded jwk must be a public key")
 	}
-	return pubKey, jwkMap, nil
+	return jwk.Key, jwkMap, nil
 }
 
 // resolveX5C parses an x5c header (RFC 7515 §4.1.6: an array of
@@ -144,7 +170,7 @@ func resolveJWK(raw any) (*ecdsa.PublicKey, map[string]any, error) {
 // deciding it here: which roots (e.g. which ETSI Trusted List) are
 // authoritative is a trust-policy decision, not a signature-verification
 // one.
-func resolveX5C(raw any) (*ecdsa.PublicKey, []string, error) {
+func resolveX5C(raw any) (crypto.PublicKey, []string, error) {
 	items, ok := raw.([]any)
 	if !ok || len(items) == 0 {
 		return nil, nil, errors.New("clientassertion: x5c header is not a non-empty array")
@@ -166,9 +192,5 @@ func resolveX5C(raw any) (*ecdsa.PublicKey, []string, error) {
 	if err != nil {
 		return nil, nil, fmt.Errorf("clientassertion: parse leaf certificate: %w", err)
 	}
-	pubKey, ok := leaf.PublicKey.(*ecdsa.PublicKey)
-	if !ok {
-		return nil, nil, errors.New("clientassertion: only EC leaf certificates are supported")
-	}
-	return pubKey, chain, nil
+	return leaf.PublicKey, chain, nil
 }

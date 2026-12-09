@@ -27,6 +27,7 @@ Config struct: `internal/config.ASConfig`
 | `AccessTokenTTL` | `ACCESS_TOKEN_TTL` | `1h0m0s` |  |
 | `AccessTokenAudience` | `ACCESS_TOKEN_AUDIENCE` | `siros-status-service` | AccessTokenAudience is the `aud` claim minted access tokens carry, and what every consumer (cmd/ingress-router, cmd/ingestion-service) requires an inbound token to match. |
 | `Shards` | `SHARDS` | `default` (comma-separated list) | Shards is the pool of shard IDs new issuers get round-robin assigned into on first token issuance (§15.5). |
+| `ClientAssertionAlgs` | `CLIENT_ASSERTION_ALGS` | `ES256,ES384,ES512` (comma-separated list) | ClientAssertionAlgs is the JOSE `alg` allowlist for client assertions at the token endpoint (comma-separated). Supported: ES256, ES384, ES512, EdDSA (Ed25519). The embedded jwk or x5c leaf key must match the alg, including the curve. |
 | `TrustPDPURL` | `TRUST_PDP_URL` | — | TrustPDPURL selects the trust source (decided 2026-09-24): if set, evaluations go to a real go-trust PDP over AuthZEN, and a PDP error/unreachability fails closed (no token issued). If unset, the default is AllowAllEvaluator — fail *open* — so a prototype/dev deployment works without a PDP; never appropriate for production. |
 | `TrustActionName` | `TRUST_ACTION_NAME` | — | TrustActionName is the AuthZEN action name sent to the PDP — only meaningful when TrustPDPURL is set. |
 

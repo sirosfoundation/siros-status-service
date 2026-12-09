@@ -269,3 +269,18 @@ func TestByJOSE(t *testing.T) {
 		}
 	}
 }
+
+func TestParseNames(t *testing.T) {
+	got, err := ParseNames([]string{" ES384", "ES256 ", "ES384", ""})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0] != ES384 || got[1] != ES256 {
+		t.Fatalf("got %v", Names(got))
+	}
+	for _, in := range [][]string{nil, {""}, {" "}, {"ES256", "RS256"}, {"Ed448"}} {
+		if _, err := ParseNames(in); err == nil {
+			t.Errorf("ParseNames(%q) succeeded", in)
+		}
+	}
+}
