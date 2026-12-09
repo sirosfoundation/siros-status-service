@@ -369,6 +369,11 @@ func LoadAS() (*ASConfig, error) {
 	shards := getEnv("SHARDS", "default")
 	c.Shards = strings.Split(shards, ",")
 
+	// getEnv treats set-but-empty as unset; an allowlist set to nothing
+	// is a misconfiguration, not a request for the default.
+	if v, ok := os.LookupEnv("CLIENT_ASSERTION_ALGS"); ok && strings.TrimSpace(v) == "" {
+		return nil, fmt.Errorf("config: CLIENT_ASSERTION_ALGS is set but empty")
+	}
 	assertionAlgs := getEnv("CLIENT_ASSERTION_ALGS", "ES256,ES384,ES512")
 	c.ClientAssertionAlgs = strings.Split(assertionAlgs, ",")
 	if _, err := keyalg.ParseNames(c.ClientAssertionAlgs); err != nil {
