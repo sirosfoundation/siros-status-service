@@ -28,7 +28,10 @@ func testValidator(t *testing.T) (*accesstoken.KeyManager, *tokenauthvalidator.V
 	if err != nil {
 		t.Fatalf("generate key: %v", err)
 	}
-	km := accesstoken.NewKeyManager(key, "as-key-1")
+	km, err := accesstoken.NewKeyManager(key, "as-key-1")
+	if err != nil {
+		t.Fatalf("NewKeyManager: %v", err)
+	}
 
 	jwksSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(km.JWKS())

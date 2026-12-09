@@ -7,9 +7,10 @@ Server, `cmd/as` — see `docs/design.md` §15.2/§15.3), matching what
 `validator.Validator` checks: signature, `iss`, `aud` (intersection
 against an accepted set), and `exp`/`nbf`/`iat` with leeway.
 
-This is not a general-purpose JWT library — it only implements the one
-algorithm and claim shape this service's AS actually issues (`ES256`,
-`go-tokenauth/claims.AccessTokenClaims`). It also does not fetch a JWKS
+This is not a general-purpose JWT library — it only implements `ES256`
+and the `go-tokenauth/claims.AccessTokenClaims` claim shape. The AS signs
+with its key's own algorithm, so this crate needs ES384 support before
+it can sit in front of an AS configured with a P-384 key. It also does not fetch a JWKS
 itself: callers supply an already-fetched [`JwkSet`], which is what makes
 this portable to `wasm32-wasip1` (see `../fastly-ingress-sample`) — JWKS
 fetching/caching is inherently platform-specific, verifying a token

@@ -238,8 +238,8 @@ var (
 	// literal above), but not always (see LIST_CAPACITY): captured
 	// directly rather than assumed, so that exception isn't lost.
 	reIfGetEnv = regexp.MustCompile(`if c\.(\w+), err = get(?:IntEnv|Int64Env|Uint64Env|Float64Env|DurationEnv)\("([A-Z0-9_]+)",\s*([^)]*)\);`)
-	// if c.Field, err = requireECKeyEnv("VAR"); err != nil
-	reIfRequireKey = regexp.MustCompile(`if c\.(\w+), err = requireECKeyEnv\("([A-Z0-9_]+)"\);`)
+	// if c.Field, err = requireSigningKeyEnv("VAR"); err != nil
+	reIfRequireKey = regexp.MustCompile(`if c\.(\w+), err = requireSigningKeyEnv\("([A-Z0-9_]+)"\);`)
 	// c.Field = os.Getenv("VAR")  (bare statement, not composite literal)
 	reBareOsGetenv = regexp.MustCompile(`(?m)^\s*c\.(\w+) = os\.Getenv\("([A-Z0-9_]+)"\)\s*$`)
 	// A required-check right after a bare/local assignment:
@@ -362,7 +362,7 @@ func bindEnvVars(body string, consts map[string]string) map[string]envBinding {
 		bindings[field] = envBinding{envVar: envVar, defValue: renderDefault(def, consts)}
 	}
 	for _, m := range reIfRequireKey.FindAllStringSubmatch(body, -1) {
-		bindings[m[1]] = envBinding{envVar: m[2], required: true, note: "PEM-encoded EC private key"}
+		bindings[m[1]] = envBinding{envVar: m[2], required: true, note: "PEM-encoded private key, SEC1 or PKCS#8; ECDSA P-256, P-384 or P-521"}
 	}
 	for _, m := range reBareOsGetenv.FindAllStringSubmatch(body, -1) {
 		bindings[m[1]] = envBinding{envVar: m[2]}

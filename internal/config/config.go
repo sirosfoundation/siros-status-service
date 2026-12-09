@@ -8,7 +8,7 @@
 package config
 
 import (
-	"crypto/ecdsa"
+	"crypto"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
@@ -18,6 +18,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/sirosfoundation/siros-status-service/internal/keyalg"
 )
 
 // IngestionConfig configures cmd/ingestion-service.
@@ -98,7 +100,7 @@ type IngestionConfig struct {
 	DBRetentionPeriod time.Duration
 
 	// Signing is where StatusListTokens' signing key actually comes from:
-	// SIGNING_KEY_PEM (PEM-encoded EC private key, the default), or,
+	// SIGNING_KEY_PEM (PEM-encoded ECDSA P-256/P-384/P-521 private key, SEC1 or PKCS#8; the default), or,
 	// opt-in, a PKCS#11 HSM via PKCS11_MODULE_PATH + PKCS11_TOKEN_LABEL +
 	// PKCS11_KEY_LABEL + PKCS11_PIN (PKCS11_POOL_SIZE optional, default
 	// 4) — §26. Configure exactly one; must resolve to the same signing
@@ -244,7 +246,7 @@ type VerifierConfig struct {
 	GCRetentionPeriod time.Duration
 
 	// Signing is where StatusListTokens' signing key actually comes from:
-	// SIGNING_KEY_PEM (PEM-encoded EC private key, the default), or,
+	// SIGNING_KEY_PEM (PEM-encoded ECDSA P-256/P-384/P-521 private key, SEC1 or PKCS#8; the default), or,
 	// opt-in, a PKCS#11 HSM via PKCS11_MODULE_PATH + PKCS11_TOKEN_LABEL +
 	// PKCS11_KEY_LABEL + PKCS11_PIN (PKCS11_POOL_SIZE optional, default
 	// 4) — §26. Configure exactly one; must resolve to the same signing
@@ -310,8 +312,12 @@ type ASConfig struct {
 	// SigningKey signs access tokens; deliberately distinct from the
 	// StatusListToken signing key (different service, different trust
 	// boundary — see docs/design.md §15.8). SigningKeyID is placed in
-	// the JWS `kid` header on minted access tokens.
-	SigningKey   *ecdsa.PrivateKey
+	// the JWS `kid` header on minted access tokens. Tokens are signed
+	// with the key's own algorithm: P-256 (ES256) or P-384 (ES384) only,
+	// since go-tokenauth's validator does not accept ES512 — the AS
+	// refuses a P-521 key at startup. rust/token-format (the Fastly
+	// Compute sample, §16) verifies ES256 only.
+	SigningKey   crypto.Signer
 	SigningKeyID string
 
 	AccessTokenTTL time.Duration
@@ -350,7 +356,7 @@ func LoadAS() (*ASConfig, error) {
 	if c.AccessTokenTTL, err = getDurationEnv("ACCESS_TOKEN_TTL", c.AccessTokenTTL); err != nil {
 		return nil, err
 	}
-	if c.SigningKey, err = requireECKeyEnv("AS_SIGNING_KEY_PEM"); err != nil {
+	if c.SigningKey, err = requireSigningKeyEnv("AS_SIGNING_KEY_PEM"); err != nil {
 		return nil, err
 	}
 
@@ -485,7 +491,7 @@ func getDurationEnv(key string, def time.Duration) (time.Duration, error) {
 // turns this into a real crypto.Signer, connecting to the HSM only if
 // PKCS11 is actually configured.
 type SigningSource struct {
-	Key    *ecdsa.PrivateKey
+	Key    crypto.Signer
 	PKCS11 *PKCS11Config
 }
 
@@ -522,7 +528,7 @@ func loadSigningSource(pemEnvVar string) (SigningSource, error) {
 		return SigningSource{}, fmt.Errorf("config: both PKCS11_MODULE_PATH and %s are set — configure exactly one signing source", pemEnvVar)
 	}
 	if modulePath == "" {
-		key, err := requireECKeyEnv(pemEnvVar)
+		key, err := requireSigningKeyEnv(pemEnvVar)
 		if err != nil {
 			return SigningSource{}, err
 		}
@@ -563,27 +569,52 @@ func loadSigningSource(pemEnvVar string) (SigningSource, error) {
 	}}, nil
 }
 
-func requireECKeyEnv(key string) (*ecdsa.PrivateKey, error) {
+// requireSigningKeyEnv parses a PEM private key — SEC1 ("EC PRIVATE
+// KEY") or PKCS#8 ("PRIVATE KEY") — and refuses it unless this service
+// signs with its algorithm (keyalg.Signing: ECDSA P-256, P-384 or
+// P-521). Any other key type or curve is an error, never a fallback.
+func requireSigningKeyEnv(key string) (crypto.Signer, error) {
 	pemStr := os.Getenv(key)
 	if pemStr == "" {
-		return nil, fmt.Errorf("config: %s is required (PEM-encoded EC private key, P-256)", key)
+		return nil, fmt.Errorf("config: %s is required (PEM-encoded private key, SEC1 or PKCS#8; ECDSA P-256, P-384 or P-521)", key)
 	}
-	block, _ := pem.Decode([]byte(pemStr))
+	// `openssl ecparam -genkey` without -noout writes an "EC PARAMETERS"
+	// block before the key; skip it.
+	block, rest := pem.Decode([]byte(pemStr))
+	for block != nil && block.Type == "EC PARAMETERS" {
+		block, rest = pem.Decode(rest)
+	}
 	if block == nil {
-		return nil, fmt.Errorf("config: %s: no PEM block found", key)
+		return nil, fmt.Errorf("config: %s: no PEM private key block found", key)
 	}
-	k, err := x509.ParseECPrivateKey(block.Bytes)
+	var parsed any
+	var err error
+	switch block.Type {
+	case "EC PRIVATE KEY":
+		parsed, err = x509.ParseECPrivateKey(block.Bytes)
+	case "PRIVATE KEY":
+		parsed, err = x509.ParsePKCS8PrivateKey(block.Bytes)
+	default:
+		return nil, fmt.Errorf("config: %s: unsupported PEM block %q (want \"EC PRIVATE KEY\" or \"PRIVATE KEY\")", key, block.Type)
+	}
 	if err != nil {
-		return nil, fmt.Errorf("config: %s: parse EC private key: %w", key, err)
+		return nil, fmt.Errorf("config: %s: parse private key: %w", key, err)
 	}
-	return k, nil
+	signer, ok := parsed.(crypto.Signer)
+	if !ok {
+		return nil, fmt.Errorf("config: %s: %T is not a signing key", key, parsed)
+	}
+	if _, err := keyalg.ForSigningKey(signer.Public()); err != nil {
+		return nil, fmt.Errorf("config: %s: %w", key, err)
+	}
+	return signer, nil
 }
 
 // optionalCertChainEnv parses a PEM bundle of one or more certificates
 // (concatenated, leaf first) into an x5c-shaped array — each entry
 // base64-STANDARD-encoded DER, matching internal/clientassertion's x5c
 // convention (RFC 7515 §4.1.6) — for embedding in published Status List
-// Tokens' own JWS header (docs/design.md §25). Unlike requireECKeyEnv,
+// Tokens' own JWS header (docs/design.md §25). Unlike requireSigningKeyEnv,
 // unset is not an error: whether this deployment's signing key has an
 // associated certificate at all is optional, not required — nil, nil
 // means "no chain configured," not "misconfigured."

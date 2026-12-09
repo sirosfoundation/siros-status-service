@@ -18,20 +18,14 @@ package statuslist
 
 import (
 	"crypto"
-	"crypto/ecdsa"
-	"crypto/rand"
-	"crypto/sha256"
 	"encoding/base64"
 	"fmt"
-	"math/big"
 	"time"
 
 	"github.com/fxamacker/cbor/v2"
-)
 
-// coseAlgES256 is the COSE Algorithms registry value for ES256 (RFC 9053
-// §2.1) — the CWT analog of the JWT form's "ES256" alg string.
-const coseAlgES256 = -7
+	"github.com/sirosfoundation/siros-status-service/internal/keyalg"
+)
 
 // COSE header labels used here (RFC 9052 §3.1, RFC 9360 §2).
 const (
@@ -81,14 +75,13 @@ type cwtClaims struct {
 // §5.2) over the given bitmap — the CBOR/COSE analog of BuildToken.
 // key and p are the same inputs BuildToken takes; p.JWK is ignored (see
 // the package doc's key-discovery scope note) and p.X5C, if set, is
-// embedded as `x5chain` rather than `x5c`.
+// embedded as `x5chain` rather than `x5c`. The protected `alg` is the
+// one key calls for (RFC 9053 §2.1: -7 for P-256, -35 for P-384, -36
+// for P-521); a key of any other type or curve is refused.
 func BuildCWTToken(key crypto.Signer, p TokenParams) ([]byte, error) {
-	pub, ok := key.Public().(*ecdsa.PublicKey)
-	if !ok {
-		return nil, fmt.Errorf("statuslist: BuildCWTToken: signing key is not ECDSA (got %T)", key.Public())
-	}
-	if pub.Curve.Params().BitSize != 256 {
-		return nil, fmt.Errorf("statuslist: BuildCWTToken: ES256 requires a P-256 key, got a %d-bit curve", pub.Curve.Params().BitSize)
+	alg, err := keyalg.ForSigningKey(key.Public())
+	if err != nil {
+		return nil, fmt.Errorf("statuslist: BuildCWTToken: signing key: %w", err)
 	}
 
 	compressed, err := compressLst(p.Bitmap.Bytes())
@@ -111,7 +104,7 @@ func BuildCWTToken(key crypto.Signer, p TokenParams) ([]byte, error) {
 	}
 
 	protectedMap := map[int]any{
-		coseHeaderAlg: coseAlgES256,
+		coseHeaderAlg: alg.COSE,
 		coseHeaderTyp: statuslistCWTContentType,
 	}
 	if p.KeyID != "" {
@@ -133,7 +126,7 @@ func BuildCWTToken(key crypto.Signer, p TokenParams) ([]byte, error) {
 		return nil, fmt.Errorf("statuslist: marshal COSE protected header: %w", err)
 	}
 
-	sig, err := signCOSESign1(key, protected, payload)
+	sig, err := signCOSESign1(key, alg, protected, payload)
 	if err != nil {
 		return nil, err
 	}
@@ -152,23 +145,29 @@ func BuildCWTToken(key crypto.Signer, p TokenParams) ([]byte, error) {
 
 // signCOSESign1 signs protected||payload per RFC 9052 §4.4's
 // Sig_structure ("Signature1", body_protected, external_aad, payload),
-// with an empty external_aad — this service has none to bind. Reuses
-// asn1ToRawECDSA (signer.go): ES256's ASN.1-DER-to-raw-r‖s conversion is
-// identical in COSE and JOSE, only the pre-image that gets hashed
-// differs.
-func signCOSESign1(key crypto.Signer, protected, payload []byte) ([]byte, error) {
-	sigStructure := []any{"Signature1", protected, []byte{}, payload}
-	toBeSigned, err := cwtEncMode.Marshal(sigStructure)
+// with an empty external_aad — this service has none to bind. The
+// signature encoding (raw r||s for ECDSA, RFC 9053 §2.1) is the same as
+// JOSE's; only the pre-image differs.
+func signCOSESign1(key crypto.Signer, alg *keyalg.Algorithm, protected, payload []byte) ([]byte, error) {
+	toBeSigned, err := sigStructure1(protected, payload)
 	if err != nil {
-		return nil, fmt.Errorf("statuslist: marshal Sig_structure: %w", err)
+		return nil, err
 	}
-
-	hash := sha256.Sum256(toBeSigned)
-	der, err := key.Sign(rand.Reader, hash[:], crypto.SHA256)
+	sig, err := alg.Sign(key, toBeSigned)
 	if err != nil {
 		return nil, fmt.Errorf("statuslist: sign COSE_Sign1: %w", err)
 	}
-	return asn1ToRawECDSA(der, 32) // P-256: 32-byte r, 32-byte s
+	return sig, nil
+}
+
+// sigStructure1 encodes RFC 9052 §4.4's Sig_structure for COSE_Sign1
+// with an empty external_aad.
+func sigStructure1(protected, payload []byte) ([]byte, error) {
+	toBeSigned, err := cwtEncMode.Marshal([]any{"Signature1", protected, []byte{}, payload})
+	if err != nil {
+		return nil, fmt.Errorf("statuslist: marshal Sig_structure: %w", err)
+	}
+	return toBeSigned, nil
 }
 
 // decodeX5CToDER decodes TokenParams.X5C's base64-STANDARD strings (the
@@ -202,8 +201,14 @@ type CWTClaimsResult struct {
 // ParseCWTToken verifies and decodes a CWT Status List Token against the
 // given public key — the CBOR/COSE analog of ParseToken, existing for
 // the same reason: round-trip testing, not production verification
-// (which is a separate service's concern).
-func ParseCWTToken(token []byte, key *ecdsa.PublicKey) (*CWTClaimsResult, error) {
+// (which is a separate service's concern). The protected `alg` must be
+// the one key calls for.
+func ParseCWTToken(token []byte, key crypto.PublicKey) (*CWTClaimsResult, error) {
+	alg, err := keyalg.ForSigningKey(key)
+	if err != nil {
+		return nil, fmt.Errorf("statuslist: verification key: %w", err)
+	}
+
 	var tag cbor.RawTag
 	if err := cbor.Unmarshal(token, &tag); err != nil {
 		return nil, fmt.Errorf("statuslist: decode COSE_Sign1: %w", err)
@@ -231,7 +236,21 @@ func ParseCWTToken(token []byte, key *ecdsa.PublicKey) (*CWTClaimsResult, error)
 		return nil, fmt.Errorf("statuslist: decode signature: %w", err)
 	}
 
-	if err := verifyCOSESign1(key, protected, payload, sig); err != nil {
+	var protectedMap map[int]cbor.RawMessage
+	if err := cbor.Unmarshal(protected, &protectedMap); err != nil {
+		return nil, fmt.Errorf("statuslist: decode protected header map: %w", err)
+	}
+	var headerAlg int
+	if raw, ok := protectedMap[coseHeaderAlg]; !ok {
+		return nil, fmt.Errorf("statuslist: protected header has no alg")
+	} else if err := cbor.Unmarshal(raw, &headerAlg); err != nil {
+		return nil, fmt.Errorf("statuslist: decode protected alg: %w", err)
+	}
+	if headerAlg != alg.COSE {
+		return nil, fmt.Errorf("statuslist: protected alg is %d, but the key is for %s (%d)", headerAlg, alg.JOSE, alg.COSE)
+	}
+
+	if err := verifyCOSESign1(key, alg, protected, payload, sig); err != nil {
 		return nil, err
 	}
 
@@ -255,21 +274,13 @@ func ParseCWTToken(token []byte, key *ecdsa.PublicKey) (*CWTClaimsResult, error)
 	}, nil
 }
 
-func verifyCOSESign1(key *ecdsa.PublicKey, protected, payload, sig []byte) error {
-	if len(sig) != 64 {
-		return fmt.Errorf("statuslist: COSE_Sign1 signature is %d bytes, want 64 (raw r||s for P-256)", len(sig))
-	}
-	sigStructure := []any{"Signature1", protected, []byte{}, payload}
-	toBeSigned, err := cwtEncMode.Marshal(sigStructure)
+func verifyCOSESign1(key crypto.PublicKey, alg *keyalg.Algorithm, protected, payload, sig []byte) error {
+	toBeSigned, err := sigStructure1(protected, payload)
 	if err != nil {
-		return fmt.Errorf("statuslist: marshal Sig_structure: %w", err)
+		return err
 	}
-	hash := sha256.Sum256(toBeSigned)
-
-	r := new(big.Int).SetBytes(sig[:32])
-	s := new(big.Int).SetBytes(sig[32:])
-	if !ecdsa.Verify(key, hash[:], r, s) {
-		return fmt.Errorf("statuslist: COSE_Sign1 signature verification failed")
+	if err := alg.Verify(key, toBeSigned, sig); err != nil {
+		return fmt.Errorf("statuslist: COSE_Sign1: %w", err)
 	}
 	return nil
 }

@@ -62,7 +62,10 @@ func run() error {
 	defer shards.Close()
 	go metrics.WatchPostgresPool(ctx, poolStatsInterval, shards.Stat)
 
-	km := accesstoken.NewKeyManager(cfg.SigningKey, cfg.SigningKeyID)
+	km, err := accesstoken.NewKeyManager(cfg.SigningKey, cfg.SigningKeyID)
+	if err != nil {
+		return err
+	}
 	srv := as.New(cfg, km, evaluator, shards)
 
 	httpSrv := &http.Server{Addr: cfg.HTTPAddr, Handler: srv.Router()}

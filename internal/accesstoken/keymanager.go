@@ -12,6 +12,7 @@
 package accesstoken
 
 import (
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/rand"
 	"encoding/hex"
@@ -22,17 +23,36 @@ import (
 	gojosejwt "github.com/go-jose/go-jose/v4/jwt"
 
 	tokenauthclaims "github.com/sirosfoundation/go-tokenauth/claims"
+
+	"github.com/sirosfoundation/siros-status-service/internal/keyalg"
 )
 
 // KeyManager holds the AS's signing key (§15.8: a single static key for
 // this prototype, not a rotating set) and issues/publishes it.
 type KeyManager struct {
-	key   *ecdsa.PrivateKey
+	key   crypto.Signer
+	alg   *keyalg.Algorithm
 	keyID string
 }
 
-func NewKeyManager(key *ecdsa.PrivateKey, keyID string) *KeyManager {
-	return &KeyManager{key: key, keyID: keyID}
+// Algorithms lists what the AS signs access tokens with: the subset of
+// keyalg.Signing that go-tokenauth's validator (used by every consumer
+// of these tokens) accepts. go-tokenauth does not accept ES512.
+var Algorithms = []*keyalg.Algorithm{keyalg.ES256, keyalg.ES384}
+
+// NewKeyManager returns a KeyManager signing with key's own algorithm
+// (ES256 for a P-256 key, ES384 for P-384). Any other key is refused.
+// key must be an in-memory *ecdsa.PrivateKey: go-jose signs with that
+// concrete type, not an arbitrary crypto.Signer.
+func NewKeyManager(key crypto.Signer, keyID string) (*KeyManager, error) {
+	if _, ok := key.(*ecdsa.PrivateKey); !ok {
+		return nil, fmt.Errorf("accesstoken: signing key must be an in-memory ECDSA private key, got %T", key)
+	}
+	alg, err := keyalg.ForPublicKey(key.Public(), Algorithms)
+	if err != nil {
+		return nil, fmt.Errorf("accesstoken: signing key: %w", err)
+	}
+	return &KeyManager{key: key, alg: alg, keyID: keyID}, nil
 }
 
 // IssueParams collects what varies per token; Issue fills in iat/exp/jti
@@ -74,7 +94,7 @@ func (m *KeyManager) Issue(p IssueParams) (string, error) {
 	}
 
 	signer, err := jose.NewSigner(
-		jose.SigningKey{Algorithm: jose.ES256, Key: m.key},
+		jose.SigningKey{Algorithm: jose.SignatureAlgorithm(m.alg.JOSE), Key: m.key},
 		(&jose.SignerOptions{}).WithType("JWT").WithHeader("kid", m.keyID),
 	)
 	if err != nil {
@@ -89,15 +109,15 @@ func (m *KeyManager) Issue(p IssueParams) (string, error) {
 }
 
 // JWKS returns the public half of the signing key as a JSON Web Key Set,
-// suitable for serving at /.well-known/jwks.json — exactly the shape
+// with the key's own `alg`, suitable for serving at /.well-known/jwks.json — exactly the shape
 // go-tokenauth's jwks.Fetcher expects.
 func (m *KeyManager) JWKS() jose.JSONWebKeySet {
 	return jose.JSONWebKeySet{
 		Keys: []jose.JSONWebKey{
 			{
-				Key:       &m.key.PublicKey,
+				Key:       m.key.Public(),
 				KeyID:     m.keyID,
-				Algorithm: string(jose.ES256),
+				Algorithm: m.alg.JOSE,
 				Use:       "sig",
 			},
 		},

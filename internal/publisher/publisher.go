@@ -23,7 +23,6 @@ package publisher
 import (
 	"context"
 	"crypto"
-	"crypto/ecdsa"
 	"fmt"
 	"log/slog"
 	"sync"
@@ -56,7 +55,7 @@ type Publisher struct {
 	// shard's bitmap depending on which shard a given list belongs to.
 	bitmapsByShard map[string]*store.BitmapStore
 	meta           *store.MetaStore
-	// key signs every published token — an in-memory *ecdsa.PrivateKey
+	// key signs every published token — an in-memory private key
 	// or a PKCS#11-backed signer (docs/design.md §26); both implement
 	// crypto.Signer identically as far as this package is concerned.
 	key       crypto.Signer
@@ -71,19 +70,16 @@ type Publisher struct {
 	debounce *leadingDebouncer
 }
 
-// New builds a Publisher. key must be an ECDSA (P-256) crypto.Signer —
-// an in-memory *ecdsa.PrivateKey or a PKCS#11-backed one
-// (internal/signing.NewSigner, docs/design.md §26). certChain is
-// optional (nil if this deployment's signing key has no associated
-// certificate) — see TokenParams.X5C's own doc comment for why JWK and
-// X5C are independent rather than mutually exclusive here, unlike a
-// client assertion's proof of possession.
+// New builds a Publisher. key must be a crypto.Signer whose key this
+// service signs with (ECDSA P-256, P-384 or P-521 — keyalg.Signing) — an
+// in-memory key or a PKCS#11-backed one (internal/signing.NewSigner,
+// docs/design.md §26); any other key is refused here, at startup, not at
+// the first publish. certChain is optional (nil if this deployment's
+// signing key has no associated certificate) — see TokenParams.X5C's own
+// doc comment for why JWK and X5C are independent rather than mutually
+// exclusive here, unlike a client assertion's proof of possession.
 func New(bitmapsByShard map[string]*store.BitmapStore, meta *store.MetaStore, key crypto.Signer, keyID, baseURL string, certChain []string) (*Publisher, error) {
-	pub, ok := key.Public().(*ecdsa.PublicKey)
-	if !ok {
-		return nil, fmt.Errorf("publisher: signing key's public half is not ECDSA (got %T)", key.Public())
-	}
-	jwk, err := statuslist.JWKFromPublicKey(pub)
+	jwk, err := statuslist.JWKFromPublicKey(key.Public())
 	if err != nil {
 		return nil, fmt.Errorf("publisher: %w", err)
 	}

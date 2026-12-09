@@ -23,6 +23,13 @@ import (
 // would, not a mock.
 func softHSMConfig(t *testing.T) config.PKCS11Config {
 	t.Helper()
+	return softHSMConfigWithKey(t, "EC:prime256v1")
+}
+
+// softHSMConfigWithKey is softHSMConfig with a chosen pkcs11-tool key
+// type, e.g. "EC:secp384r1".
+func softHSMConfigWithKey(t *testing.T, keyType string) config.PKCS11Config {
+	t.Helper()
 
 	if _, err := exec.LookPath("softhsm2-util"); err != nil {
 		t.Skip("softhsm2-util not found; skipping PKCS#11 integration test")
@@ -63,7 +70,7 @@ func softHSMConfig(t *testing.T) config.PKCS11Config {
 	keyLabel := "status-list-signing-key"
 	genCmd := exec.Command("pkcs11-tool", "--module", modulePath,
 		"--token-label", "status-list-test", "--pin", "1234",
-		"--keypairgen", "--key-type", "EC:prime256v1", "--label", keyLabel,
+		"--keypairgen", "--key-type", keyType, "--label", keyLabel,
 		"--id", "01")
 	genCmd.Env = append(os.Environ(), "SOFTHSM2_CONF="+confFile)
 	if out, err := genCmd.CombinedOutput(); err != nil {
@@ -82,8 +89,8 @@ func softHSMConfig(t *testing.T) config.PKCS11Config {
 // TestNewSigner_PKCS11_SignsAndVerifiesRealStatusListToken proves the full
 // path end to end against a real (software) HSM: config.SigningSource ->
 // NewSigner -> a crypto.Signer whose private key never leaves the token ->
-// statuslist.BuildToken (via the custom es256CryptoSignerMethod, since
-// jwt.SigningMethodES256 itself cannot accept this signer) -> ParseToken
+// statuslist.BuildToken (via the crypto.Signer-based signing method,
+// since golang-jwt's stock ECDSA methods cannot accept this signer) -> ParseToken
 // against the same key's public half.
 func TestNewSigner_PKCS11_SignsAndVerifiesRealStatusListToken(t *testing.T) {
 	pkcs11Cfg := softHSMConfig(t)
@@ -183,5 +190,40 @@ func TestNewSigner_InMemoryKeyBypassesPKCS11(t *testing.T) {
 
 	if signer != crypto.Signer(key) {
 		t.Error("expected NewSigner to return the *ecdsa.PrivateKey itself unwrapped, for the in-memory path")
+	}
+}
+
+// A P-384 key on the HSM signs ES384 JWTs and alg -35 CWTs.
+func TestNewSigner_PKCS11_P384(t *testing.T) {
+	pkcs11Cfg := softHSMConfigWithKey(t, "EC:secp384r1")
+	signer, closer, err := NewSigner(config.SigningSource{PKCS11: &pkcs11Cfg})
+	if err != nil {
+		t.Fatalf("NewSigner: %v", err)
+	}
+	defer func() { _ = closer.Close() }()
+
+	pub, ok := signer.Public().(*ecdsa.PublicKey)
+	if !ok || pub.Curve != elliptic.P384() {
+		t.Fatalf("signer.Public() = %T, want a P-384 key", signer.Public())
+	}
+	bm, err := statuslist.NewBitmap(10, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := statuslist.TokenParams{ListURL: "https://status.example.org/lists/hsm-p384", Bitmap: bm}
+
+	token, err := statuslist.BuildToken(signer, p)
+	if err != nil {
+		t.Fatalf("BuildToken: %v", err)
+	}
+	if _, err := statuslist.ParseToken(token, pub); err != nil {
+		t.Fatalf("ParseToken: %v", err)
+	}
+	cwt, err := statuslist.BuildCWTToken(signer, p)
+	if err != nil {
+		t.Fatalf("BuildCWTToken: %v", err)
+	}
+	if _, err := statuslist.ParseCWTToken(cwt, pub); err != nil {
+		t.Fatalf("ParseCWTToken: %v", err)
 	}
 }
