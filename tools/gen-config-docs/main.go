@@ -362,7 +362,7 @@ func bindEnvVars(body string, consts map[string]string) map[string]envBinding {
 		bindings[field] = envBinding{envVar: envVar, defValue: renderDefault(def, consts)}
 	}
 	for _, m := range reIfRequireKey.FindAllStringSubmatch(body, -1) {
-		bindings[m[1]] = envBinding{envVar: m[2], required: true, note: "PEM-encoded private key, SEC1 or PKCS#8; ECDSA P-256, P-384 or P-521"}
+		bindings[m[1]] = envBinding{envVar: m[2], required: true, note: "PEM-encoded private key: ECDSA P-256, P-384 or P-521 as SEC1 or PKCS#8; Ed25519 or ML-DSA-44/65/87 as PKCS#8"}
 	}
 	for _, m := range reBareOsGetenv.FindAllStringSubmatch(body, -1) {
 		bindings[m[1]] = envBinding{envVar: m[2]}

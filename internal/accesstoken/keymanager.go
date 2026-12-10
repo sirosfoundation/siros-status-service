@@ -14,6 +14,8 @@ package accesstoken
 import (
 	"crypto"
 	"crypto/ecdsa"
+	"crypto/ed25519"
+	"crypto/mldsa"
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
@@ -35,22 +37,33 @@ type KeyManager struct {
 	keyID string
 }
 
-// Algorithms lists what the AS signs access tokens with: the subset of
-// keyalg.Signing that go-tokenauth's validator (used by every consumer
-// of these tokens) accepts. go-tokenauth does not accept ES512.
-var Algorithms = []*keyalg.Algorithm{keyalg.ES256, keyalg.ES384}
+// Algorithms lists what the AS signs access tokens with: every
+// algorithm go-tokenauth's validator (used by every consumer of these
+// tokens) accepts, which since go-tokenauth v0.7.0 is all of
+// keyalg.Signing.
+var Algorithms = []*keyalg.Algorithm{
+	keyalg.ES256, keyalg.ES384, keyalg.ES512, keyalg.EdDSA,
+	keyalg.MLDSA44, keyalg.MLDSA65, keyalg.MLDSA87,
+}
 
 // NewKeyManager returns a KeyManager signing with key's own algorithm
-// (ES256 for a P-256 key, ES384 for P-384). Any other key is refused.
-// key must be an in-memory *ecdsa.PrivateKey: go-jose signs with that
-// concrete type, not an arbitrary crypto.Signer.
+// (ES256 for a P-256 key, ES384 for P-384, ES512 for P-521, EdDSA for
+// Ed25519, ML-DSA-44/65/87 for ML-DSA). Any other key is refused. key
+// must be an in-memory *ecdsa.PrivateKey, ed25519.PrivateKey or
+// *mldsa.PrivateKey: go-jose signs with those concrete types, not an
+// arbitrary crypto.Signer.
 func NewKeyManager(key crypto.Signer, keyID string) (*KeyManager, error) {
-	if _, ok := key.(*ecdsa.PrivateKey); !ok {
-		return nil, fmt.Errorf("accesstoken: signing key must be an in-memory ECDSA private key, got %T", key)
+	if key == nil {
+		return nil, fmt.Errorf("accesstoken: no signing key")
 	}
 	alg, err := keyalg.ForPublicKey(key.Public(), Algorithms)
 	if err != nil {
 		return nil, fmt.Errorf("accesstoken: signing key: %w", err)
+	}
+	switch key.(type) {
+	case *ecdsa.PrivateKey, ed25519.PrivateKey, *mldsa.PrivateKey:
+	default:
+		return nil, fmt.Errorf("accesstoken: signing key must be an in-memory ECDSA, Ed25519 or ML-DSA private key, got %T", key)
 	}
 	return &KeyManager{key: key, alg: alg, keyID: keyID}, nil
 }

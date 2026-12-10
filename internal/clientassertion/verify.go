@@ -63,7 +63,9 @@ type Result struct {
 // CLIENT_ASSERTION_ALGS). The header `alg` must be on it, and the
 // embedded key must be a key for that alg: the right key type and, for
 // ECDSA, the right curve (golang-jwt itself checks only the signature
-// length). Anything else is refused.
+// length). For ML-DSA the jwk is an AKP key (RFC 9964) or the x5c leaf
+// has an ML-DSA key, and its parameter set must match the alg. Anything
+// else is refused.
 func Verify(assertion, expectedAudience string, allowedAlgs []string) (*Result, error) {
 	allowed, err := keyalg.ParseNames(allowedAlgs)
 	if err != nil {

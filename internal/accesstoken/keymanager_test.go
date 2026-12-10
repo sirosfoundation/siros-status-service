@@ -6,6 +6,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
@@ -139,25 +140,36 @@ func TestValidate_RejectsExpired(t *testing.T) {
 }
 
 // The AS signs with its key's own algorithm and publishes that alg in
-// the JWKS; go-tokenauth's validator accepts the result for each curve
-// it supports.
+// the JWKS; go-tokenauth's validator accepts the result for every key
+// type (go-tokenauth v0.7.0 added ES512 and ML-DSA).
 func TestIssueAndValidate_EachSupportedCurve(t *testing.T) {
-	for _, tc := range []struct {
-		curve elliptic.Curve
-		alg   string
-	}{
-		{elliptic.P256(), "ES256"},
-		{elliptic.P384(), "ES384"},
-	} {
+	for _, tc := range asKeyCases(t) {
 		t.Run(tc.alg, func(t *testing.T) {
-			key, err := ecdsa.GenerateKey(tc.curve, rand.Reader)
-			if err != nil {
-				t.Fatal(err)
-			}
-			km := testKeyManager(t, key)
+			km := testKeyManager(t, tc.key)
 			jwks := km.JWKS()
 			if len(jwks.Keys) != 1 || jwks.Keys[0].Algorithm != tc.alg {
 				t.Fatalf("JWKS = %+v, want one key with alg %s", jwks.Keys, tc.alg)
+			}
+			raw, err := json.Marshal(jwks)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var published struct {
+				Keys []map[string]any `json:"keys"`
+			}
+			if err := json.Unmarshal(raw, &published); err != nil {
+				t.Fatal(err)
+			}
+			if got := published.Keys[0]["kty"]; got != tc.kty {
+				t.Fatalf("JWKS kty = %v, want %s", got, tc.kty)
+			}
+			if got := published.Keys[0]["alg"]; got != tc.alg {
+				t.Fatalf("JWKS alg = %v, want %s", got, tc.alg)
+			}
+			for _, m := range []string{"d", "priv"} {
+				if _, private := published.Keys[0][m]; private {
+					t.Fatalf("JWKS publishes the private key (%s)", m)
+				}
 			}
 			v := testValidator(t, km, "https://as.example.org", "siros-status-service")
 			token, err := km.Issue(IssueParams{
@@ -185,25 +197,52 @@ func TestIssueAndValidate_EachSupportedCurve(t *testing.T) {
 	}
 }
 
-// go-tokenauth does not accept ES512, and nothing else is a signing
-// algorithm: such keys are refused up front, never signed as ES256.
-func TestNewKeyManager_RefusesUnsupportedKeys(t *testing.T) {
-	p521, err := ecdsa.GenerateKey(elliptic.P521(), rand.Reader)
+func ecKey(t *testing.T, c elliptic.Curve) *ecdsa.PrivateKey {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(c, rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	p224, err := ecdsa.GenerateKey(elliptic.P224(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	return key
+}
+
+type asKeyCase struct {
+	key crypto.Signer
+	alg string
+	kty string
+}
+
+func asKeyCases(t *testing.T) []asKeyCase {
+	t.Helper()
 	_, ed, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, key := range map[string]crypto.Signer{"P-521": p521, "P-224": p224, "Ed25519": ed} {
-		if _, err := NewKeyManager(key, "k"); err == nil {
-			t.Errorf("%s: NewKeyManager accepted the key", name)
+	ml := func(p mldsa.Parameters) crypto.Signer {
+		k, err := mldsa.GenerateKey(p)
+		if err != nil {
+			t.Fatal(err)
 		}
+		return k
+	}
+	return []asKeyCase{
+		{ecKey(t, elliptic.P256()), "ES256", "EC"},
+		{ecKey(t, elliptic.P384()), "ES384", "EC"},
+		{ecKey(t, elliptic.P521()), "ES512", "EC"},
+		{ed, "EdDSA", "OKP"},
+		{ml(mldsa.MLDSA44()), "ML-DSA-44", "AKP"},
+		{ml(mldsa.MLDSA65()), "ML-DSA-65", "AKP"},
+		{ml(mldsa.MLDSA87()), "ML-DSA-87", "AKP"},
+	}
+}
+
+// Keys outside keyalg.Signing are refused, never signed as ES256.
+func TestNewKeyManager_RefusesUnsupportedKeys(t *testing.T) {
+	if _, err := NewKeyManager(ecKey(t, elliptic.P224()), "k"); err == nil {
+		t.Fatal("NewKeyManager accepted a P-224 key")
+	}
+	if _, err := NewKeyManager(nil, "k"); err == nil {
+		t.Fatal("NewKeyManager accepted a nil key")
 	}
 }
 

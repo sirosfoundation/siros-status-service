@@ -126,12 +126,13 @@ type TokenParams struct {
 	X5C []string
 }
 
-// JWKFromPublicKey renders pub as a bare JWK map — kty/crv/x/y only, no
-// kid/alg/use. pub must be a key this service signs with
-// (keyalg.ForSigningKey). BuildToken adds the kid (from
-// TokenParams.KeyID) to its copy of the embedded JWK so it matches the
-// JWS header kid, as verifiers such as the OIDF conformance suite
-// require.
+// JWKFromPublicKey renders pub as a bare public JWK map: kty/crv/x/y for
+// ECDSA, kty/crv/x for Ed25519 (OKP, RFC 8037), kty/alg/pub for ML-DSA
+// (AKP, RFC 9964, where alg is required); no kid or use. pub must be a
+// key this service signs with (keyalg.ForSigningKey). BuildToken adds
+// the kid (from TokenParams.KeyID) to its copy of the embedded JWK so it
+// matches the JWS header kid, as verifiers such as the OIDF conformance
+// suite require.
 func JWKFromPublicKey(pub crypto.PublicKey) (map[string]any, error) {
 	if _, err := keyalg.ForSigningKey(pub); err != nil {
 		return nil, fmt.Errorf("statuslist: jwk: %w", err)
@@ -149,7 +150,8 @@ func JWKFromPublicKey(pub crypto.PublicKey) (map[string]any, error) {
 
 // BuildToken signs a Status List Token (JWT form, `typ: statuslist+jwt`
 // per §5.1) over the given bitmap, with the algorithm key calls for
-// (ES256, ES384 or ES512). A key of any other type or curve is refused.
+// (ES256, ES384, ES512, EdDSA or ML-DSA-44/65/87). A key of any other
+// type or curve is refused.
 func BuildToken(key crypto.Signer, p TokenParams) (string, error) {
 	method, err := methodForKey(key)
 	if err != nil {
@@ -172,7 +174,7 @@ func BuildToken(key crypto.Signer, p TokenParams) (string, error) {
 		},
 	}
 
-	// cryptoSignerMethod signs through crypto.Signer (see signer.go), so
+	// keyalg.JWTMethod signs through crypto.Signer (see signer.go), so
 	// an in-memory key and a PKCS#11-backed one (§26) work the same way.
 	tok := jwt.NewWithClaims(method, claims)
 	tok.Header["typ"] = "statuslist+jwt"
@@ -207,7 +209,8 @@ func BuildToken(key crypto.Signer, p TokenParams) (string, error) {
 
 // ParseToken verifies and decodes a Status List Token against the given
 // public key. The token's alg must be the one key calls for (ES256 for
-// P-256, ES384 for P-384, ES512 for P-521). It exists for round-trip
+// P-256, ES384 for P-384, ES512 for P-521, EdDSA for Ed25519, ML-DSA-*
+// for the matching ML-DSA parameter set). It exists for round-trip
 // testing; production verifiers are a separate concern from this
 // issuer-side service.
 func ParseToken(token string, key crypto.PublicKey) (*Claims, error) {

@@ -114,11 +114,13 @@ paths:
                     A JWT signed with ES256 (P-256), ES384 (P-384) or
                     ES512 (P-521) by default — the operator sets the
                     allowlist with CLIENT_ASSERTION_ALGS, which may also
-                    include EdDSA (Ed25519). It carries either a `jwk`
-                    header (RFC 7515 §4.1.3, bare public key) or an `x5c`
-                    header (RFC 7515 §4.1.6, certificate chain, leaf
-                    first) — exactly one, never both. The key must match
-                    `alg`, including the curve. Claims: `iss`/`sub` (your
+                    include EdDSA (Ed25519) and ML-DSA-44, ML-DSA-65,
+                    ML-DSA-87 (RFC 9964). It carries either a `jwk`
+                    header (RFC 7515 §4.1.3, bare public key; an AKP key
+                    with `alg` for ML-DSA) or an `x5c` header (RFC 7515
+                    §4.1.6, certificate chain, leaf first) — exactly one,
+                    never both. The key must match `alg`, including the
+                    curve or ML-DSA parameter set. Claims: `iss`/`sub` (your
                     chosen issuer identifier, identical values), `aud`
                     (this operation's own URL, exact match), `iat`/`exp`
                     (now, and no more than 5 minutes later).
@@ -156,7 +158,9 @@ paths:
         What cmd/ingress-router and cmd/ingestion-service fetch (and
         cache) to verify access tokens offline (docs/design.md §15.3) —
         not something a typical issuer/verifier integration calls
-        directly.
+        directly. The key is ECDSA P-256/P-384/P-521 (ES256/ES384/ES512,
+        an EC JWK), Ed25519 (EdDSA, an OKP JWK) or ML-DSA-44/65/87 (an
+        AKP JWK, RFC 9964), with its `alg`.
       tags: [Authorization Server]
       security: []
       servers:
@@ -367,11 +371,14 @@ paths:
                   Signed Status List Token (JWT). Payload carries
                   `sub` (this list's own URL), `iat`, `ttl`, and
                   `status_list: {bits, lst}` per
-                  draft-ietf-oauth-status-list-21 §4.1/§5.1. The JWS
+                  draft-ietf-oauth-status-list-21 §4.1/§5.1. `alg`
+                  follows the signing key: ES256, ES384, ES512, EdDSA
+                  (Ed25519), or ML-DSA-44/65/87 (RFC 9964). The JWS
                   header carries whatever key-discovery material this
                   deployment's signing key can offer, RFC 7515: an
                   `x5c` chain (§4.1.6, leaf first), a bare `jwk`
-                  (§4.1.3), both, or (a signing key with no associated
+                  (§4.1.3; EC, OKP for Ed25519, or AKP with `alg` and
+                  `pub` for ML-DSA), both, or (a signing key with no associated
                   certificate) neither — do not assume which.
             application/statuslist+cwt:
               schema:
@@ -380,7 +387,10 @@ paths:
                 description: >-
                   Signed Status List Token (CWT, COSE_Sign1_Tagged).
                   Same claims as the JWT form, CBOR-encoded per
-                  draft-ietf-oauth-status-list-21 §4.3/§5.2. The COSE
+                  draft-ietf-oauth-status-list-21 §4.3/§5.2. The
+                  protected `alg` follows the signing key: -7, -35, -36
+                  (ECDSA), -8 (Ed25519) or -48/-49/-50 (ML-DSA-44/65/87,
+                  RFC 9964). The COSE
                   protected header carries `x5chain` (RFC 9360) if this
                   deployment's signing key has an associated certificate
                   chain — there is no CWT equivalent of the JWT form's

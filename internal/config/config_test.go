@@ -4,13 +4,16 @@ import (
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/base64"
+	"encoding/json"
 	"encoding/pem"
 	"math/big"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -272,10 +275,6 @@ func TestRequireSigningKeyEnv_RefusesUnsupportedKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, edKey, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
 	p256, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -288,7 +287,6 @@ func TestRequireSigningKeyEnv_RefusesUnsupportedKeys(t *testing.T) {
 		"P-224 SEC1":       keyPEM(t, p224, false),
 		"P-224 PKCS#8":     keyPEM(t, p224, true),
 		"RSA PKCS#8":       keyPEM(t, rsaKey, true),
-		"Ed25519 PKCS#8":   keyPEM(t, edKey, true),
 		"wrong block type": string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: p256DER})),
 		"not PEM":          "garbage",
 	} {
@@ -323,5 +321,78 @@ func TestLoadAS_ClientAssertionAlgs(t *testing.T) {
 		if _, err := LoadAS(); err == nil {
 			t.Errorf("CLIENT_ASSERTION_ALGS=%q accepted", bad)
 		}
+	}
+}
+
+// Ed25519 keys load from PKCS#8 (RFC 8410).
+func TestRequireSigningKeyEnv_Ed25519PKCS8(t *testing.T) {
+	_, edKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TEST_KEY_PEM", keyPEM(t, edKey, true))
+	got, err := requireSigningKeyEnv("TEST_KEY_PEM")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !edKey.Public().(ed25519.PublicKey).Equal(got.Public()) {
+		t.Fatal("loaded a different key")
+	}
+}
+
+// RFC 9881 Appendix C.1: the seed-format ML-DSA private keys load and
+// match the Appendix C.2 public keys. The expanded and "both" formats
+// are refused: Go's PKCS#8 parser takes the seed form only.
+func TestRequireSigningKeyEnv_MLDSA_RFC9881AppendixC(t *testing.T) {
+	data, err := os.ReadFile("testdata/rfc9881_appendix_c.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v struct {
+		Keys []struct {
+			Alg      string `json:"alg"`
+			Seed     string `json:"seed"`
+			Expanded string `json:"expanded"`
+			Both     string `json:"both"`
+			Public   string `json:"public"`
+		} `json:"keys"`
+	}
+	if err := json.Unmarshal(data, &v); err != nil {
+		t.Fatal(err)
+	}
+	if len(v.Keys) != 3 {
+		t.Fatalf("want 3 RFC 9881 keys, got %d", len(v.Keys))
+	}
+	for _, k := range v.Keys {
+		t.Run(k.Alg, func(t *testing.T) {
+			block, _ := pem.Decode([]byte(k.Public))
+			if block == nil {
+				t.Fatal("no PEM public key")
+			}
+			want, err := x509.ParsePKIXPublicKey(block.Bytes)
+			if err != nil {
+				t.Fatal(err)
+			}
+			mlPub, ok := want.(*mldsa.PublicKey)
+			if !ok || mlPub.Parameters().String() != k.Alg {
+				t.Fatalf("RFC public key is %T, want %s", want, k.Alg)
+			}
+
+			t.Setenv("TEST_KEY_PEM", k.Seed)
+			got, err := requireSigningKeyEnv("TEST_KEY_PEM")
+			if err != nil {
+				t.Fatalf("seed format: %v", err)
+			}
+			if !mlPub.Equal(got.Public()) {
+				t.Fatal("seed format loaded a key that differs from the RFC's public key")
+			}
+
+			for name, pemStr := range map[string]string{"expanded": k.Expanded, "both": k.Both} {
+				t.Setenv("TEST_KEY_PEM", pemStr)
+				if _, err := requireSigningKeyEnv("TEST_KEY_PEM"); err == nil {
+					t.Errorf("%s format: accepted", name)
+				}
+			}
+		})
 	}
 }

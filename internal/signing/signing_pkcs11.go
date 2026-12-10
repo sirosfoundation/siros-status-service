@@ -19,8 +19,8 @@ import (
 // is a separate build at all rather than an unconditional import.
 func NewSigner(src config.SigningSource) (crypto.Signer, io.Closer, error) {
 	if src.PKCS11 == nil {
-		// *ecdsa.PrivateKey implements crypto.Signer natively — nothing
-		// to wrap.
+		// An in-memory private key implements crypto.Signer natively —
+		// nothing to wrap.
 		return src.Key, noopCloser{}, nil
 	}
 
@@ -39,6 +39,10 @@ func NewSigner(src config.SigningSource) (crypto.Signer, io.Closer, error) {
 	if err != nil {
 		_ = pool.Close()
 		return nil, nil, fmt.Errorf("signing: create PKCS#11 signer for key %q: %w", src.PKCS11.KeyLabel, err)
+	}
+	if err := checkPKCS11Key(signer.Public()); err != nil {
+		_ = pool.Close()
+		return nil, nil, err
 	}
 	return signer, pool, nil
 }

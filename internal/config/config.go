@@ -100,8 +100,9 @@ type IngestionConfig struct {
 	DBRetentionPeriod time.Duration
 
 	// Signing is where StatusListTokens' signing key actually comes from:
-	// SIGNING_KEY_PEM (PEM-encoded ECDSA P-256/P-384/P-521 private key, SEC1 or PKCS#8; the default), or,
-	// opt-in, a PKCS#11 HSM via PKCS11_MODULE_PATH + PKCS11_TOKEN_LABEL +
+	// SIGNING_KEY_PEM (PEM-encoded private key, the default: ECDSA
+	// P-256/P-384/P-521 as SEC1 or PKCS#8, or Ed25519 or ML-DSA-44/65/87
+	// as PKCS#8), or, opt-in, an ECDSA key in a PKCS#11 HSM via PKCS11_MODULE_PATH + PKCS11_TOKEN_LABEL +
 	// PKCS11_KEY_LABEL + PKCS11_PIN (PKCS11_POOL_SIZE optional, default
 	// 4) — §26. Configure exactly one; must resolve to the same signing
 	// identity across every ingestion shard and the verifier.
@@ -246,8 +247,9 @@ type VerifierConfig struct {
 	GCRetentionPeriod time.Duration
 
 	// Signing is where StatusListTokens' signing key actually comes from:
-	// SIGNING_KEY_PEM (PEM-encoded ECDSA P-256/P-384/P-521 private key, SEC1 or PKCS#8; the default), or,
-	// opt-in, a PKCS#11 HSM via PKCS11_MODULE_PATH + PKCS11_TOKEN_LABEL +
+	// SIGNING_KEY_PEM (PEM-encoded private key, the default: ECDSA
+	// P-256/P-384/P-521 as SEC1 or PKCS#8, or Ed25519 or ML-DSA-44/65/87
+	// as PKCS#8), or, opt-in, an ECDSA key in a PKCS#11 HSM via PKCS11_MODULE_PATH + PKCS11_TOKEN_LABEL +
 	// PKCS11_KEY_LABEL + PKCS11_PIN (PKCS11_POOL_SIZE optional, default
 	// 4) — §26. Configure exactly one; must resolve to the same signing
 	// identity as every ingestion shard.
@@ -313,10 +315,10 @@ type ASConfig struct {
 	// StatusListToken signing key (different service, different trust
 	// boundary — see docs/design.md §15.8). SigningKeyID is placed in
 	// the JWS `kid` header on minted access tokens. Tokens are signed
-	// with the key's own algorithm: P-256 (ES256) or P-384 (ES384) only,
-	// since go-tokenauth's validator does not accept ES512 — the AS
-	// refuses a P-521 key at startup. rust/token-format (the Fastly
-	// Compute sample, §16) verifies ES256 only.
+	// with the key's own algorithm: P-256 (ES256), P-384 (ES384), P-521
+	// (ES512), Ed25519 (EdDSA) or ML-DSA-44/65/87, all of which
+	// go-tokenauth's validator (v0.7.0+) accepts. rust/token-format (the
+	// Fastly Compute sample, §16) verifies ES256 only.
 	SigningKey   crypto.Signer
 	SigningKeyID string
 
@@ -332,8 +334,10 @@ type ASConfig struct {
 
 	// ClientAssertionAlgs is the JOSE `alg` allowlist for client
 	// assertions at the token endpoint (comma-separated). Supported:
-	// ES256, ES384, ES512, EdDSA (Ed25519). The embedded jwk or x5c leaf
-	// key must match the alg, including the curve.
+	// ES256, ES384, ES512, EdDSA (Ed25519), ML-DSA-44, ML-DSA-65,
+	// ML-DSA-87; the default is ES256,ES384,ES512. The embedded jwk or
+	// x5c leaf key must match the alg, including the curve or parameter
+	// set.
 	ClientAssertionAlgs []string
 
 	// TrustPDPURL selects the trust source (decided 2026-09-24): if set,
@@ -588,12 +592,14 @@ func loadSigningSource(pemEnvVar string) (SigningSource, error) {
 
 // requireSigningKeyEnv parses a PEM private key — SEC1 ("EC PRIVATE
 // KEY") or PKCS#8 ("PRIVATE KEY") — and refuses it unless this service
-// signs with its algorithm (keyalg.Signing: ECDSA P-256, P-384 or
-// P-521). Any other key type or curve is an error, never a fallback.
+// signs with its algorithm (keyalg.Signing: ECDSA P-256, P-384 or P-521,
+// Ed25519, ML-DSA-44/65/87). Any other key type or curve is an error,
+// never a fallback. ML-DSA keys must be in the seed-only PKCS#8 form
+// (RFC 9881); Go's parser refuses the expanded and "both" forms.
 func requireSigningKeyEnv(key string) (crypto.Signer, error) {
 	pemStr := os.Getenv(key)
 	if pemStr == "" {
-		return nil, fmt.Errorf("config: %s is required (PEM-encoded private key, SEC1 or PKCS#8; ECDSA P-256, P-384 or P-521)", key)
+		return nil, fmt.Errorf("config: %s is required (PEM-encoded private key: ECDSA P-256, P-384 or P-521 as SEC1 or PKCS#8; Ed25519 or ML-DSA-44/65/87 as PKCS#8)", key)
 	}
 	// `openssl ecparam -genkey` without -noout writes an "EC PARAMETERS"
 	// block before the key; skip it.
