@@ -184,8 +184,8 @@ github.com/sirosfoundation/go-cryptoutil v0.9.1 h1:fXDo8tuws6B9DxMbEXYAdIIVOevs9
 github.com/sirosfoundation/go-cryptoutil v0.9.1/go.mod h1:6JWcg/wLtALH2x6Hofa6VYX4b6XKiMNfXAVjp4yv9CA=
 github.com/sirosfoundation/go-cryptoutil/pkcs11pool v0.9.1 h1:UMBDyIcG5120szCZpHRtxZU8bWW3mI2w3z22QhoA/cs=
 github.com/sirosfoundation/go-cryptoutil/pkcs11pool v0.9.1/go.mod h1:PwoYYR9iWEZHnzvE5IM5xayE0my3MB+pFaYvkY9Xl1Q=
-github.com/sirosfoundation/go-tokenauth v0.6.2 h1:R1cqo2bDaXIiWY7HNmbG77YEs3IGf95lVN0S4b4r2n0=
-github.com/sirosfoundation/go-tokenauth v0.6.2/go.mod h1:nHJgSfIe8Z8hzXW/NLApoptZmEF5oqGLixfwDa5/z4g=
+github.com/sirosfoundation/go-tokenauth v0.7.0 h1:PkgX0Cki/zI17NP/Mmd4o+pc8QBfZYr/gLM1GIelTBw=
+github.com/sirosfoundation/go-tokenauth v0.7.0/go.mod h1:HdhfBEo7LnRycBWclL5O4ux0mFbg0+AOax5hku6UVho=
 github.com/sirupsen/logrus v1.9.4 h1:TsZE7l11zFCLZnZ+teH4Umoq5BhEIfIzfRDZ1Uzql2w=
 github.com/sirupsen/logrus v1.9.4/go.mod h1:ftWc9WdOfJ0a92nsE2jF5u5ZwH8Bv2zdeOC42RjbV2g=
 github.com/stretchr/objx v0.1.0/go.mod h1:HFkY916IF+rwdDfMAkV7OtwuqBVzrE8GR6GFx+wExME=

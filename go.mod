@@ -13,7 +13,7 @@ require (
 	github.com/redis/go-redis/v9 v9.24.1
 	github.com/sirosfoundation/go-cryptoutil v0.9.1
 	github.com/sirosfoundation/go-cryptoutil/pkcs11pool v0.9.1
-	github.com/sirosfoundation/go-tokenauth v0.6.2
+	github.com/sirosfoundation/go-tokenauth v0.7.0
 	github.com/testcontainers/testcontainers-go/modules/postgres v0.45.0
 	github.com/testcontainers/testcontainers-go/modules/redis v0.45.0
 	golang.org/x/time v0.16.0
