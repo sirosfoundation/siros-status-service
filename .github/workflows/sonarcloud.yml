@@ -37,6 +37,6 @@ jobs:
             -Dsonar.projectKey=${{ github.repository_owner }}_${{ github.event.repository.name }}
             -Dsonar.go.coverage.reportPaths=coverage.out
             -Dsonar.sources=.
-            -Dsonar.exclusions=**/*_test.go
+            -Dsonar.exclusions=**/*_test.go,**/testdata/**
             -Dsonar.tests=.
             -Dsonar.test.inclusions=**/*_test.go
