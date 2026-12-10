@@ -158,8 +158,9 @@ paths:
         What cmd/ingress-router and cmd/ingestion-service fetch (and
         cache) to verify access tokens offline (docs/design.md §15.3) —
         not something a typical issuer/verifier integration calls
-        directly. The key is ECDSA P-256 (ES256), P-384 (ES384) or
-        Ed25519 (EdDSA, an OKP JWK), with its `alg`.
+        directly. The key is ECDSA P-256/P-384/P-521 (ES256/ES384/ES512,
+        an EC JWK), Ed25519 (EdDSA, an OKP JWK) or ML-DSA-44/65/87 (an
+        AKP JWK, RFC 9964), with its `alg`.
       tags: [Authorization Server]
       security: []
       servers:

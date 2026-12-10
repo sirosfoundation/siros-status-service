@@ -315,11 +315,10 @@ type ASConfig struct {
 	// StatusListToken signing key (different service, different trust
 	// boundary — see docs/design.md §15.8). SigningKeyID is placed in
 	// the JWS `kid` header on minted access tokens. Tokens are signed
-	// with the key's own algorithm: P-256 (ES256), P-384 (ES384) or
-	// Ed25519 (EdDSA) only, since go-tokenauth's validator accepts no
-	// others (go-tokenauth#24) — the AS refuses a P-521 or ML-DSA key at
-	// startup. rust/token-format (the Fastly Compute sample, §16)
-	// verifies ES256 only.
+	// with the key's own algorithm: P-256 (ES256), P-384 (ES384), P-521
+	// (ES512), Ed25519 (EdDSA) or ML-DSA-44/65/87, all of which
+	// go-tokenauth's validator (v0.7.0+) accepts. rust/token-format (the
+	// Fastly Compute sample, §16) verifies ES256 only.
 	SigningKey   crypto.Signer
 	SigningKeyID string
 

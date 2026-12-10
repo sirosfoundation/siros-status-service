@@ -1,8 +1,11 @@
 package ingress
 
 import (
+	"crypto"
 	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"encoding/json"
 	"io"
@@ -28,6 +31,11 @@ func testValidator(t *testing.T) (*accesstoken.KeyManager, *tokenauthvalidator.V
 	if err != nil {
 		t.Fatalf("generate key: %v", err)
 	}
+	return testValidatorWithKey(t, key)
+}
+
+func testValidatorWithKey(t *testing.T, key crypto.Signer) (*accesstoken.KeyManager, *tokenauthvalidator.Validator) {
+	t.Helper()
 	km, err := accesstoken.NewKeyManager(key, "as-key-1")
 	if err != nil {
 		t.Fatalf("NewKeyManager: %v", err)
@@ -408,5 +416,48 @@ func TestRouter_RejectsUnknownShard(t *testing.T) {
 	body, _ := io.ReadAll(resp.Body)
 	if len(body) == 0 {
 		t.Error("expected a body explaining the 502")
+	}
+}
+
+// The router accepts access tokens from an AS signing with any key type
+// it supports, validated by go-tokenauth v0.7.0 against the AS's JWKS.
+func TestRouter_AcceptsEachASKeyType(t *testing.T) {
+	for _, tc := range []struct {
+		alg string
+		gen func() (crypto.Signer, error)
+	}{
+		{"ES256", func() (crypto.Signer, error) { return ecdsa.GenerateKey(elliptic.P256(), rand.Reader) }},
+		{"ES384", func() (crypto.Signer, error) { return ecdsa.GenerateKey(elliptic.P384(), rand.Reader) }},
+		{"ES512", func() (crypto.Signer, error) { return ecdsa.GenerateKey(elliptic.P521(), rand.Reader) }},
+		{"EdDSA", func() (crypto.Signer, error) { _, k, err := ed25519.GenerateKey(rand.Reader); return k, err }},
+		{"ML-DSA-44", func() (crypto.Signer, error) { return mldsa.GenerateKey(mldsa.MLDSA44()) }},
+		{"ML-DSA-65", func() (crypto.Signer, error) { return mldsa.GenerateKey(mldsa.MLDSA65()) }},
+		{"ML-DSA-87", func() (crypto.Signer, error) { return mldsa.GenerateKey(mldsa.MLDSA87()) }},
+	} {
+		t.Run(tc.alg, func(t *testing.T) {
+			key, err := tc.gen()
+			if err != nil {
+				t.Fatal(err)
+			}
+			km, validator := testValidatorWithKey(t, key)
+			backend := backendServer(t, "shard-a")
+			router, err := New(validator, map[string]string{"shard-a": backend.URL})
+			if err != nil {
+				t.Fatal(err)
+			}
+			proxySrv := httptest.NewServer(router)
+			defer proxySrv.Close()
+
+			req, _ := http.NewRequest(http.MethodPost, proxySrv.URL+"/allocate", nil)
+			req.Header.Set("Authorization", "Bearer "+issueToken(t, km, "shard-a"))
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = resp.Body.Close()
+			if got := resp.Header.Get("X-Backend"); resp.StatusCode != 200 || got != "shard-a" {
+				t.Fatalf("status %d, backend %q; want 200 from shard-a", resp.StatusCode, got)
+			}
+		})
 	}
 }
