@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -213,5 +214,95 @@ type wrappedSigner struct{ crypto.Signer }
 func TestNewKeyManager_RefusesWrappedSigner(t *testing.T) {
 	if _, err := NewKeyManager(wrappedSigner{testKey(t)}, "k"); err == nil {
 		t.Fatal("NewKeyManager accepted a wrapped signer")
+	}
+}
+
+// A JWKS that also carries a key the validator cannot use (here an
+// Ed448 key, which go-jose does not support) must not stop the AS's own
+// key from validating. go-tokenauth < v0.6.1 failed the whole set
+// (go-tokenauth#21); this is what makes a multi-type key rollover safe.
+func TestValidate_JWKSWithUnsupportedKeyStillValidates(t *testing.T) {
+	km := testKeyManager(t, testKey(t))
+	own, err := json.Marshal(km.JWKS().Keys[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	ed448 := `{"kty":"OKP","crv":"Ed448","kid":"other","x":"X9dEm1m0Yf0s54fsYWrUah2hNCSFpw4fig6nXYDpZ3jt8SR2m0bHBhvWeD3x5Q9s0foavq_oJWGA"}`
+	body := []byte(`{"keys":[` + ed448 + `,` + string(own) + `]}`)
+	jwksSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(body)
+	}))
+	t.Cleanup(jwksSrv.Close)
+
+	v := validator.New(validator.Config{
+		JWKSURL:   jwksSrv.URL,
+		Issuer:    "https://as.example.org",
+		Audiences: []string{"siros-status-service"},
+	})
+	v.Start(t.Context())
+	t.Cleanup(v.Stop)
+
+	token, err := km.Issue(IssueParams{
+		Issuer: "https://as.example.org", Audience: "siros-status-service",
+		Subject: "issuer-a", TenantID: "shard-a", TAC: "r", TTL: time.Hour,
+	})
+	if err != nil {
+		t.Fatalf("Issue: %v", err)
+	}
+	if _, err := v.Validate(context.Background(), token); err != nil {
+		t.Fatalf("Validate: %v", err)
+	}
+}
+
+// A key withdrawn from the AS JWKS stops validating within one refresh
+// interval, also for tokens whose tenant_id (the shard) gives them their
+// own per-tenant cache slot. go-tokenauth v0.6.0/v0.6.1 never refreshed
+// those slots, so a withdrawn key stayed trusted until restart.
+func TestValidate_WithdrawnKeyStopsValidating(t *testing.T) {
+	km := testKeyManager(t, testKey(t))
+	other := testKeyManager(t, testKey(t))
+	other.keyID = "as-key-2"
+	var withdrawn atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if withdrawn.Load() {
+			// Rotated: only a different key is published.
+			_ = json.NewEncoder(w).Encode(other.JWKS())
+			return
+		}
+		_ = json.NewEncoder(w).Encode(km.JWKS())
+	}))
+	t.Cleanup(srv.Close)
+
+	const refresh = 100 * time.Millisecond
+	v := validator.New(validator.Config{
+		JWKSURL:     srv.URL,
+		JWKSRefresh: refresh,
+		Issuer:      "https://as.example.org",
+		Audiences:   []string{"siros-status-service"},
+	})
+	v.Start(t.Context())
+	t.Cleanup(v.Stop)
+
+	token, err := km.Issue(IssueParams{
+		Issuer: "https://as.example.org", Audience: "siros-status-service",
+		Subject: "issuer-a", TenantID: "shard-a", TAC: "r", TTL: time.Hour,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := v.Validate(context.Background(), token); err != nil {
+		t.Fatalf("before withdrawal: %v", err)
+	}
+
+	withdrawn.Store(true)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		time.Sleep(refresh)
+		if _, err := v.Validate(context.Background(), token); err != nil {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("token still validates 5s after its key was withdrawn (refresh interval 100ms)")
+		}
 	}
 }
