@@ -576,20 +576,20 @@ implementations, selected by whether `TRUST_PDP_URL` is configured
   `{subject:{type:"key",id}, resource:{type:"jwk"|"x5c",id,key}}`,
   response `{decision: bool, context: {...}}` — verified against
   `go-trust/pkg/authzen`'s actual JSON tags). **This deliberately does not
-  import go-trust as a Go module dependency**: `go-trust`'s `go.mod`
-  requires `go 1.27`, one major toolchain step ahead of this org's current
-  1.26.6 pin (Dockerfiles, CI, every other repo) — importing it forces an
-  automatic `go 1.26.6 → 1.27` bump in *this* module and a wide transitive
-  dependency churn (verified empirically: `go get` on `authzenclient`
-  did exactly this, reverted). A thin, dependency-free HTTP client
+  import go-trust as a Go module dependency**: importing it brings in
+  wide transitive dependency churn (verified empirically with `go get` on
+  `authzenclient`, reverted). It was first avoided for a toolchain gap
+  (go-trust needed Go 1.27 while this service was on 1.26); the service
+  has been on Go 1.27 since #39, but the dependency cost stands. A thin,
+  dependency-free HTTP client
   implementing the same wire protocol gets the same real interoperability
   with a live PDP without that cost — appropriate for a standalone public
   service that shouldn't need to pull in an internal trust-framework
   library just to make one HTTP call. `TrustEvaluator` (the local
   interface both implementations satisfy) mirrors go-trust's own
   `pkg/trustapi.TrustEvaluator` shape for conceptual consistency, so
-  swapping evaluators — or later vendoring the real client if the
-  toolchain gap closes — is a drop-in, not a rewrite. Once
+  swapping evaluators — or later vendoring the real client — is a
+  drop-in, not a rewrite. Once
   `TRUST_PDP_URL` is set, this evaluator **fails closed**: a network
   error, non-200 response, or malformed body all return an error rather
   than a silent trust decision, so a merely-unreachable PDP is never
