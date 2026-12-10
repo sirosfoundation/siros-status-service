@@ -77,7 +77,8 @@ type cwtClaims struct {
 // the package doc's key-discovery scope note) and p.X5C, if set, is
 // embedded as `x5chain` rather than `x5c`. The protected `alg` is the
 // one key calls for (RFC 9053 §2.1: -7 for P-256, -35 for P-384, -36
-// for P-521); a key of any other type or curve is refused.
+// for P-521, -8 for Ed25519; RFC 9964: -48/-49/-50 for ML-DSA-44/65/87);
+// a key of any other type or curve is refused.
 func BuildCWTToken(key crypto.Signer, p TokenParams) ([]byte, error) {
 	alg, err := keyalg.ForSigningKey(key.Public())
 	if err != nil {
@@ -146,8 +147,9 @@ func BuildCWTToken(key crypto.Signer, p TokenParams) ([]byte, error) {
 // signCOSESign1 signs protected||payload per RFC 9052 §4.4's
 // Sig_structure ("Signature1", body_protected, external_aad, payload),
 // with an empty external_aad — this service has none to bind. The
-// signature encoding (raw r||s for ECDSA, RFC 9053 §2.1) is the same as
-// JOSE's; only the pre-image differs.
+// signature encoding (raw r||s for ECDSA, RFC 9053 §2.1; the plain
+// signature for EdDSA and ML-DSA) is the same as JOSE's; only the
+// pre-image differs.
 func signCOSESign1(key crypto.Signer, alg *keyalg.Algorithm, protected, payload []byte) ([]byte, error) {
 	toBeSigned, err := sigStructure1(protected, payload)
 	if err != nil {

@@ -71,13 +71,14 @@ type Publisher struct {
 }
 
 // New builds a Publisher. key must be a crypto.Signer whose key this
-// service signs with (ECDSA P-256, P-384 or P-521 — keyalg.Signing) — an
-// in-memory key or a PKCS#11-backed one (internal/signing.NewSigner,
-// docs/design.md §26); any other key is refused here, at startup, not at
-// the first publish. certChain is optional (nil if this deployment's
-// signing key has no associated certificate) — see TokenParams.X5C's own
-// doc comment for why JWK and X5C are independent rather than mutually
-// exclusive here, unlike a client assertion's proof of possession.
+// service signs with (ECDSA P-256, P-384 or P-521, Ed25519, or ML-DSA —
+// keyalg.Signing) — an in-memory key or a PKCS#11-backed one (ECDSA
+// only; internal/signing.NewSigner, docs/design.md §26); any other key
+// is refused here, at startup, not at the first publish. certChain is
+// optional (nil if this deployment's signing key has no associated
+// certificate) — see TokenParams.X5C's own doc comment for why JWK and
+// X5C are independent rather than mutually exclusive here, unlike a
+// client assertion's proof of possession.
 func New(bitmapsByShard map[string]*store.BitmapStore, meta *store.MetaStore, key crypto.Signer, keyID, baseURL string, certChain []string) (*Publisher, error) {
 	jwk, err := statuslist.JWKFromPublicKey(key.Public())
 	if err != nil {

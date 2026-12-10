@@ -207,9 +207,8 @@ func TestEdDSA_SignVerify(t *testing.T) {
 	if err := EdDSA.Verify(pub, []byte("msg"), sig); err != nil {
 		t.Fatal(err)
 	}
-	// Ed25519 is verifiable but not (yet) a signing algorithm.
-	if _, err := ForSigningKey(pub); err == nil {
-		t.Fatal("ForSigningKey accepted an Ed25519 key")
+	if alg, err := ForSigningKey(pub); err != nil || alg != EdDSA {
+		t.Fatalf("ForSigningKey = %v, %v", alg, err)
 	}
 }
 
@@ -263,7 +262,7 @@ func TestByJOSE(t *testing.T) {
 			t.Errorf("ByJOSE(%q) = %v, %v", a.JOSE, got, err)
 		}
 	}
-	for _, name := range []string{"", "es256", "RS256", "Ed448", "ES256K", "none"} {
+	for _, name := range []string{"", "es256", "RS256", "Ed448", "Ed25519", "ES256K", "none", "ml-dsa-44", "ML-DSA-128", "ML-DSA"} {
 		if _, err := ByJOSE(name); err == nil {
 			t.Errorf("ByJOSE(%q) succeeded", name)
 		}

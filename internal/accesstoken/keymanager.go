@@ -14,9 +14,12 @@ package accesstoken
 import (
 	"crypto"
 	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/go-jose/go-jose/v4"
@@ -37,20 +40,37 @@ type KeyManager struct {
 
 // Algorithms lists what the AS signs access tokens with: the subset of
 // keyalg.Signing that go-tokenauth's validator (used by every consumer
-// of these tokens) accepts. go-tokenauth does not accept ES512.
-var Algorithms = []*keyalg.Algorithm{keyalg.ES256, keyalg.ES384}
+// of these tokens) accepts. go-tokenauth does not accept ES512 or
+// ML-DSA (go-tokenauth#24).
+var Algorithms = []*keyalg.Algorithm{keyalg.ES256, keyalg.ES384, keyalg.EdDSA}
+
+// goTokenauthIssue tracks ES512 and ML-DSA access-token validation in
+// go-tokenauth; until it lands, the AS refuses keys for them.
+const goTokenauthIssue = "https://github.com/sirosfoundation/go-tokenauth/issues/24"
 
 // NewKeyManager returns a KeyManager signing with key's own algorithm
-// (ES256 for a P-256 key, ES384 for P-384). Any other key is refused.
-// key must be an in-memory *ecdsa.PrivateKey: go-jose signs with that
-// concrete type, not an arbitrary crypto.Signer.
+// (ES256 for a P-256 key, ES384 for P-384, EdDSA for Ed25519). Any other
+// key is refused; a P-521 or ML-DSA key with an error naming
+// go-tokenauth#24, since the ingress router and ingestion service could
+// not validate its tokens. key must be an in-memory *ecdsa.PrivateKey or
+// ed25519.PrivateKey: go-jose signs with those concrete types, not an
+// arbitrary crypto.Signer.
 func NewKeyManager(key crypto.Signer, keyID string) (*KeyManager, error) {
-	if _, ok := key.(*ecdsa.PrivateKey); !ok {
-		return nil, fmt.Errorf("accesstoken: signing key must be an in-memory ECDSA private key, got %T", key)
+	if key == nil {
+		return nil, fmt.Errorf("accesstoken: no signing key")
+	}
+	if signing, err := keyalg.ForSigningKey(key.Public()); err == nil && !slices.Contains(Algorithms, signing) {
+		return nil, fmt.Errorf("accesstoken: %s AS signing keys are not supported: go-tokenauth, which the ingress router and ingestion service validate access tokens with, accepts only %s (%s)",
+			signing.JOSE, strings.Join(keyalg.Names(Algorithms), ", "), goTokenauthIssue)
 	}
 	alg, err := keyalg.ForPublicKey(key.Public(), Algorithms)
 	if err != nil {
 		return nil, fmt.Errorf("accesstoken: signing key: %w", err)
+	}
+	switch key.(type) {
+	case *ecdsa.PrivateKey, ed25519.PrivateKey:
+	default:
+		return nil, fmt.Errorf("accesstoken: signing key must be an in-memory ECDSA or Ed25519 private key, got %T", key)
 	}
 	return &KeyManager{key: key, alg: alg, keyID: keyID}, nil
 }

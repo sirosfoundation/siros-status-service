@@ -5,6 +5,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha512"
@@ -18,12 +19,24 @@ import (
 
 	"github.com/go-jose/go-jose/v4"
 	"github.com/golang-jwt/jwt/v5"
+	cryptoutil "github.com/sirosfoundation/go-cryptoutil"
 )
 
 var defaultAlgs = []string{"ES256", "ES384", "ES512"}
 
 func jwkMapOf(t *testing.T, key any) map[string]any {
 	t.Helper()
+	if pub, ok := key.(*mldsa.PublicKey); ok {
+		members, err := cryptoutil.PublicKeyToJWK(pub)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := make(map[string]any, len(members))
+		for k, v := range members {
+			m[k] = v
+		}
+		return m
+	}
 	raw, err := (&jose.JSONWebKey{Key: key}).MarshalJSON()
 	if err != nil {
 		t.Fatalf("marshal jwk: %v", err)
@@ -95,18 +108,30 @@ func algCases(t *testing.T) []algCase {
 	if err != nil {
 		t.Fatal(err)
 	}
+	genML := func(p mldsa.Parameters) crypto.Signer {
+		k, err := mldsa.GenerateKey(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return k
+	}
 	return []algCase{
 		{"ES256", jwt.SigningMethodES256, gen(elliptic.P256())},
 		{"ES384", jwt.SigningMethodES384, gen(elliptic.P384())},
 		{"ES512", jwt.SigningMethodES512, gen(elliptic.P521())},
 		{"EdDSA", jwt.SigningMethodEdDSA, ed},
+		{"ML-DSA-44", jwt.GetSigningMethod("ML-DSA-44"), genML(mldsa.MLDSA44())},
+		{"ML-DSA-65", jwt.GetSigningMethod("ML-DSA-65"), genML(mldsa.MLDSA65())},
+		{"ML-DSA-87", jwt.GetSigningMethod("ML-DSA-87"), genML(mldsa.MLDSA87())},
 	}
 }
+
+var allAlgs = []string{"ES256", "ES384", "ES512", "EdDSA", "ML-DSA-44", "ML-DSA-65", "ML-DSA-87"}
 
 // Every supported alg verifies with a jwk and with an x5c leaf when it
 // is on the allowlist.
 func TestVerify_EachAlgWithJWKAndX5C(t *testing.T) {
-	all := []string{"ES256", "ES384", "ES512", "EdDSA"}
+	all := allAlgs
 	for _, tc := range algCases(t) {
 		for name, header := range map[string]map[string]any{
 			"jwk": {"jwk": jwkMapOf(t, tc.key.Public())},
@@ -132,7 +157,7 @@ func TestVerify_AlgNotOnAllowlist(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			assertion := signWith(t, tc.method, tc.key, map[string]any{"jwk": jwkMapOf(t, tc.key.Public())})
 			var others []string
-			for _, a := range []string{"ES256", "ES384", "ES512", "EdDSA"} {
+			for _, a := range allAlgs {
 				if a != tc.name {
 					others = append(others, a)
 				}
@@ -142,10 +167,75 @@ func TestVerify_AlgNotOnAllowlist(t *testing.T) {
 			}
 		})
 	}
-	// EdDSA is supported but not on the default list.
-	ed := algCases(t)[3]
-	if _, err := Verify(signWith(t, ed.method, ed.key, map[string]any{"jwk": jwkMapOf(t, ed.key.Public())}), testAudience, defaultAlgs); err == nil {
-		t.Fatal("EdDSA accepted with the default allowlist")
+	// EdDSA and ML-DSA are supported but not on the default list.
+	for _, tc := range algCases(t)[3:] {
+		for name, header := range map[string]map[string]any{
+			"jwk": {"jwk": jwkMapOf(t, tc.key.Public())},
+			"x5c": {"x5c": []any{certB64(t, tc.key)}},
+		} {
+			if _, err := Verify(signWith(t, tc.method, tc.key, header), testAudience, defaultAlgs); err == nil {
+				t.Errorf("%s/%s accepted with the default allowlist", tc.name, name)
+			}
+		}
+	}
+}
+
+// signRaw builds a JWS whose header claims alg but whose signature is
+// key's own over the signing input, bypassing the signing method's key
+// check: what an attacker can send.
+func signRaw(t *testing.T, alg string, key crypto.Signer, header map[string]any) string {
+	t.Helper()
+	h := map[string]any{"alg": alg, "typ": "JWT"}
+	for k, v := range header {
+		h[k] = v
+	}
+	hdr, err := json.Marshal(h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := json.Marshal(claims())
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := base64.RawURLEncoding.EncodeToString(hdr) + "." + base64.RawURLEncoding.EncodeToString(body)
+	sig, err := key.Sign(rand.Reader, []byte(input), &mldsa.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return input + "." + base64.RawURLEncoding.EncodeToString(sig)
+}
+
+// An ML-DSA key is only accepted for its own parameter set, as a jwk
+// (whose alg must also match) or an x5c leaf; a private AKP jwk is
+// refused.
+func TestVerify_MLDSAKeyMustMatchAlg(t *testing.T) {
+	k44, err := mldsa.GenerateKey(mldsa.MLDSA44())
+	if err != nil {
+		t.Fatal(err)
+	}
+	jwk44 := jwkMapOf(t, k44.Public())
+	relabelled := jwkMapOf(t, k44.Public())
+	relabelled["alg"] = "ML-DSA-65"
+	noAlg := jwkMapOf(t, k44.Public())
+	delete(noAlg, "alg")
+	private := jwkMapOf(t, k44.Public())
+	private["priv"] = base64.RawURLEncoding.EncodeToString(k44.Bytes())
+
+	// Sanity: the well-formed assertion is accepted.
+	if _, err := Verify(signRaw(t, "ML-DSA-44", k44, map[string]any{"jwk": jwk44}), testAudience, allAlgs); err != nil {
+		t.Fatalf("refused a well-formed ML-DSA-44 assertion: %v", err)
+	}
+	for name, assertion := range map[string]string{
+		"ML-DSA-65 header, ML-DSA-44 jwk":       signRaw(t, "ML-DSA-65", k44, map[string]any{"jwk": jwk44}),
+		"ML-DSA-65 header, relabelled jwk":      signRaw(t, "ML-DSA-65", k44, map[string]any{"jwk": relabelled}),
+		"ML-DSA-65 header, ML-DSA-44 x5c leaf":  signRaw(t, "ML-DSA-65", k44, map[string]any{"x5c": []any{certB64(t, k44)}}),
+		"EdDSA header, ML-DSA-44 jwk":           signRaw(t, "EdDSA", k44, map[string]any{"jwk": jwk44}),
+		"ML-DSA-44 header, AKP jwk without alg": signRaw(t, "ML-DSA-44", k44, map[string]any{"jwk": noAlg}),
+		"ML-DSA-44 header, private AKP jwk":     signRaw(t, "ML-DSA-44", k44, map[string]any{"jwk": private}),
+	} {
+		if _, err := Verify(assertion, testAudience, allAlgs); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
 	}
 }
 
@@ -218,7 +308,7 @@ func TestVerify_RefusesUnsupportedKeysAndAlgs(t *testing.T) {
 		"ES256 + RSA x5c": signWith(t, jwt.SigningMethodES256, ec, map[string]any{"x5c": []any{certB64(t, rsaKey)}}),
 	}
 	for name, assertion := range cases {
-		if _, err := Verify(assertion, testAudience, []string{"ES256", "ES384", "ES512", "EdDSA"}); err == nil {
+		if _, err := Verify(assertion, testAudience, allAlgs); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
 	}

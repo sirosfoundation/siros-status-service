@@ -90,11 +90,30 @@ Shared packages:
 ## Running locally
 
 Needs Postgres, two Redis instances (one per shard, to exercise
-sharding for real — a single shard works too), and three ECDSA
-signing keys (P-256 in the examples below; P-384 and P-521 also work,
-SEC1 or PKCS#8 PEM, except that the AS key must be P-256 or P-384): one for the AS, one shared by ingestion+verifier for
-StatusListTokens (they must match — both sides sign/verify the same
-token type), and one for a test issuer.
+sharding for real — a single shard works too), and three signing keys
+(ECDSA P-256 in the examples below): one for the AS, one shared by
+ingestion+verifier for StatusListTokens (they must match — both sides
+sign/verify the same token type), and one for a test issuer.
+
+Supported key types, as PEM:
+
+| Key | Accepted | Token `alg` |
+|---|---|---|
+| `SIGNING_KEY_PEM` (Status List Tokens) | ECDSA P-256/P-384/P-521 (SEC1 or PKCS#8); Ed25519, ML-DSA-44/65/87 (PKCS#8; ML-DSA in the RFC 9881 seed form) | ES256/ES384/ES512, EdDSA, ML-DSA-44/65/87 (COSE -7/-35/-36, -8, -48/-49/-50) |
+| `AS_SIGNING_KEY_PEM` (access tokens) | ECDSA P-256/P-384 (SEC1 or PKCS#8); Ed25519 (PKCS#8) | ES256/ES384, EdDSA |
+| PKCS#11 (`-tags pkcs11`) | ECDSA P-256/P-384/P-521 | ES256/ES384/ES512 |
+
+The AS refuses P-521 and ML-DSA keys: go-tokenauth, which the ingress
+router and ingestion service validate access tokens with, does not
+accept ES512 or ML-DSA yet
+([go-tokenauth#24](https://github.com/sirosfoundation/go-tokenauth/issues/24)).
+Issuer client assertions are ES256/ES384/ES512 by default;
+`CLIENT_ASSERTION_ALGS` can add EdDSA and ML-DSA-44/65/87.
+
+`openssl genpkey -algorithm ed25519` writes a usable Ed25519 key. Go
+reads ML-DSA private keys only in the seed form; convert an OpenSSL 3.5+
+key with `openssl pkey -in key.pem -provparam
+ml-dsa.output_formats=seed-only`.
 
 `make test`/`go test ./...` needs Docker for the packages with real
 integration tests (`internal/gc`, `internal/as`, `tools/reassign-shard`

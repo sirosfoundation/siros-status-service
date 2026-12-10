@@ -1,6 +1,7 @@
 // Package signing turns a config.SigningSource into a real crypto.Signer
-// (docs/design.md §26) — an in-memory *ecdsa.PrivateKey (already a
-// crypto.Signer, Go's standard library), or, in a `-tags pkcs11` build
+// (docs/design.md §26) — an in-memory private key from SIGNING_KEY_PEM
+// (ECDSA, Ed25519 or ML-DSA; already a crypto.Signer, Go's standard
+// library), or, in a `-tags pkcs11` build
 // (signing_pkcs11.go), a pooled PKCS#11-backed signer
 // (github.com/sirosfoundation/go-cryptoutil/pkcs11pool) that never
 // exposes the private key material to this process at all.
@@ -28,6 +29,23 @@
 // buried inside config loading.
 package signing
 
+import (
+	"crypto"
+	"crypto/ecdsa"
+	"fmt"
+)
+
 type noopCloser struct{}
 
 func (noopCloser) Close() error { return nil }
+
+// checkPKCS11Key refuses a PKCS#11 key that is not ECDSA. The PKCS#11
+// path signs with ECDSA only (P-256, P-384, P-521; the curve is checked
+// where the signer is used, keyalg.ForSigningKey). Ed25519 and ML-DSA
+// list-signing keys are supported only in memory, via SIGNING_KEY_PEM.
+func checkPKCS11Key(pub crypto.PublicKey) error {
+	if _, ok := pub.(*ecdsa.PublicKey); !ok {
+		return fmt.Errorf("signing: PKCS#11 key is %T; the PKCS#11 path supports ECDSA keys only (P-256, P-384, P-521) — use SIGNING_KEY_PEM for Ed25519 or ML-DSA", pub)
+	}
+	return nil
+}

@@ -2,9 +2,9 @@ package statuslist
 
 import (
 	"crypto/ecdsa"
-	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/rsa"
 	"testing"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -64,12 +64,12 @@ func TestMethodForKey_RefusesUnsupportedKeys(t *testing.T) {
 	if _, err := methodForKey(p224); err == nil {
 		t.Error("accepted a P-224 key")
 	}
-	_, ed, err := ed25519.GenerateKey(rand.Reader)
+	rsaKey, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := methodForKey(ed); err == nil {
-		t.Error("accepted an Ed25519 key")
+	if _, err := methodForKey(rsaKey); err == nil {
+		t.Error("accepted an RSA key")
 	}
 }
 

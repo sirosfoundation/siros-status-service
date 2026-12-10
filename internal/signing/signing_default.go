@@ -16,8 +16,8 @@ import (
 // links the PKCS#11 driver at all).
 func NewSigner(src config.SigningSource) (crypto.Signer, io.Closer, error) {
 	if src.PKCS11 == nil {
-		// *ecdsa.PrivateKey implements crypto.Signer natively — nothing
-		// to wrap.
+		// An in-memory private key implements crypto.Signer natively —
+		// nothing to wrap.
 		return src.Key, noopCloser{}, nil
 	}
 	return nil, nil, fmt.Errorf("signing: PKCS11_MODULE_PATH is set, but this binary was built without PKCS#11 support — rebuild with -tags pkcs11 (requires CGO_ENABLED=1 and a C toolchain); see internal/signing's package doc (docs/design.md §26)")
