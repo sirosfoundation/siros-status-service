@@ -13,10 +13,10 @@ import (
 // AuthZENEvaluator calls a go-trust Policy Decision Point over its real
 // AuthZEN wire protocol (docs/design.md §15.2). It deliberately does not
 // import go-trust as a Go module dependency — see the design doc for why
-// (a toolchain version gap: go-trust requires go 1.27, one step ahead of
-// this org's current 1.26.6 pin) — and instead speaks the same JSON shape
-// go-trust's own pkg/authzen defines, verified directly against that
-// package's struct tags rather than assumed.
+// (one HTTP call does not justify pulling in a trust-framework library) —
+// and instead speaks the same JSON shape go-trust's own pkg/authzen
+// defines, verified directly against that package's struct tags rather
+// than assumed.
 type AuthZENEvaluator struct {
 	baseURL    string
 	httpClient *http.Client
