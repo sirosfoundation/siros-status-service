@@ -55,8 +55,8 @@ github.com/fxamacker/cbor/v2 v2.10.0 h1:HVF3T5vYwLqO81ebPirWEPNv2SMrUMD3HLnKgEr6
 github.com/fxamacker/cbor/v2 v2.10.0/go.mod h1:uSwlToFuT9BZAKRxxVm3qQC8DR4tlWl7D6pf20iRYH4=
 github.com/gabriel-vasile/mimetype v1.4.12 h1:e9hWvmLYvtp846tLHam2o++qitpguFiYCKbn0w9jyqw=
 github.com/gabriel-vasile/mimetype v1.4.12/go.mod h1:d+9Oxyo1wTzWdyVUPMmXFvp4F9tea18J8ufA774AB3s=
-github.com/getkin/kin-openapi v0.153.0 h1:Qo4qWW+Pj8o90LUTE6MDyG5TJAtWnfvrcWOBcWg7eBw=
-github.com/getkin/kin-openapi v0.153.0/go.mod h1:mEZ6Ip3gyqPDokUsJsttZhv3r46/NeH3tGwrFUMcoSE=
+github.com/getkin/kin-openapi v0.154.0 h1:hO4Dp5xrMktSYxqHuXNcG0DDiRvYD/yjDa7v4vtxviE=
+github.com/getkin/kin-openapi v0.154.0/go.mod h1:gsgcqzr7KS9yu2SGRe3RAN/GILJGckDIpqZ8LZsCOzY=
 github.com/gin-contrib/sse v1.1.0 h1:n0w2GMuUpWDVp7qSpvze6fAu9iRxJY4Hmj6AmBOU05w=
 github.com/gin-contrib/sse v1.1.0/go.mod h1:hxRZ5gVpWMT7Z0B0gSNYqqsSCNIJMjzvm6fqCz9vjwM=
 github.com/gin-gonic/gin v1.12.0 h1:b3YAbrZtnf8N//yjKeU2+MQsh2mY5htkZidOM7O0wG8=
@@ -184,8 +184,8 @@ github.com/sirosfoundation/go-cryptoutil v0.9.1 h1:fXDo8tuws6B9DxMbEXYAdIIVOevs9
 github.com/sirosfoundation/go-cryptoutil v0.9.1/go.mod h1:6JWcg/wLtALH2x6Hofa6VYX4b6XKiMNfXAVjp4yv9CA=
 github.com/sirosfoundation/go-cryptoutil/pkcs11pool v0.11.0 h1:ZfeL60/fsfq9aOx3nXQd0IWp8VpLT3t5QdWo5+mSCmg=
 github.com/sirosfoundation/go-cryptoutil/pkcs11pool v0.11.0/go.mod h1:PwoYYR9iWEZHnzvE5IM5xayE0my3MB+pFaYvkY9Xl1Q=
-github.com/sirosfoundation/go-tokenauth v0.7.0 h1:PkgX0Cki/zI17NP/Mmd4o+pc8QBfZYr/gLM1GIelTBw=
-github.com/sirosfoundation/go-tokenauth v0.7.0/go.mod h1:HdhfBEo7LnRycBWclL5O4ux0mFbg0+AOax5hku6UVho=
+github.com/sirosfoundation/go-tokenauth v0.7.1 h1:9nDMjrTJK34x5J06M6Q+M3Cuf/Ie0sK3xaM5qxTqLXk=
+github.com/sirosfoundation/go-tokenauth v0.7.1/go.mod h1:9qWCQYPq6VRiR8zDSs+acdSG4wj+l9upNTYK0rfcqsM=
 github.com/sirupsen/logrus v1.9.4 h1:TsZE7l11zFCLZnZ+teH4Umoq5BhEIfIzfRDZ1Uzql2w=
 github.com/sirupsen/logrus v1.9.4/go.mod h1:ftWc9WdOfJ0a92nsE2jF5u5ZwH8Bv2zdeOC42RjbV2g=
 github.com/stretchr/objx v0.1.0/go.mod h1:HFkY916IF+rwdDfMAkV7OtwuqBVzrE8GR6GFx+wExME=
