@@ -4,7 +4,7 @@ go 1.27.5
 
 require (
 	github.com/fxamacker/cbor/v2 v2.10.0
-	github.com/getkin/kin-openapi v0.153.0
+	github.com/getkin/kin-openapi v0.154.0
 	github.com/gin-gonic/gin v1.12.0
 	github.com/go-jose/go-jose/v4 v4.1.9
 	github.com/golang-jwt/jwt/v5 v5.4.0
@@ -13,7 +13,7 @@ require (
 	github.com/redis/go-redis/v9 v9.24.1
 	github.com/sirosfoundation/go-cryptoutil v0.9.1
 	github.com/sirosfoundation/go-cryptoutil/pkcs11pool v0.11.0
-	github.com/sirosfoundation/go-tokenauth v0.7.0
+	github.com/sirosfoundation/go-tokenauth v0.7.1
 	github.com/testcontainers/testcontainers-go/modules/postgres v0.45.0
 	github.com/testcontainers/testcontainers-go/modules/redis v0.45.0
 	golang.org/x/time v0.16.0
