@@ -11,8 +11,8 @@ require (
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/prometheus/client_golang v1.25.0
 	github.com/redis/go-redis/v9 v9.24.1
-	github.com/sirosfoundation/go-cryptoutil v0.9.1
-	github.com/sirosfoundation/go-cryptoutil/pkcs11pool v0.11.0
+	github.com/sirosfoundation/go-cryptoutil v0.14.1
+	github.com/sirosfoundation/go-cryptoutil/pkcs11pool v0.14.1
 	github.com/sirosfoundation/go-tokenauth v0.7.1
 	github.com/testcontainers/testcontainers-go/modules/postgres v0.45.0
 	github.com/testcontainers/testcontainers-go/modules/redis v0.45.0
